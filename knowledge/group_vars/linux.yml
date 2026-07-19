@@ -1,0 +1,582 @@
+---
+# Linux-specific variables
+# These variables apply to all Linux hosts in the inventory
+
+# =============================================================================
+# ANSIBLE CONNECTION SETTINGS
+# =============================================================================
+
+# Linux connection configuration
+ansible_connection: ssh
+ansible_user: ansible
+ansible_become: yes
+ansible_become_method: sudo
+ansible_ssh_private_key_file: ~/.ssh/ansible_id_rsa
+ansible_python_interpreter: /usr/bin/python3
+
+# SSH configuration
+ansible_ssh_common_args: '-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
+ansible_ssh_retries: 3
+ansible_ssh_timeout: 30
+
+# =============================================================================
+# LINUX PATHS AND DIRECTORIES
+# =============================================================================
+
+# System paths
+linux_root: "/"
+linux_home: "/home"
+linux_tmp: "/tmp"
+linux_var: "/var"
+linux_etc: "/etc"
+linux_opt: "/opt"
+linux_usr: "/usr"
+linux_bin: "/usr/bin"
+linux_sbin: "/usr/sbin"
+linux_lib: "/usr/lib"
+linux_config_dir: "/etc"
+linux_log_dir: "/var/log"
+
+# Application paths
+glpi_agent_path: "/usr/bin"
+wazuh_agent_path: "/var/ossec"
+ansible_temp_path: "/tmp/ansible"
+
+# =============================================================================
+# PACKAGE MANAGEMENT
+# =============================================================================
+
+# Package manager configuration
+package_manager: "{{ 'apt' if ansible_os_family == 'Debian' else 'yum' if ansible_os_family == 'RedHat' else 'unknown' }}"
+
+# Update cache settings
+package_update_cache: true
+package_cache_valid_time: 3600
+
+# Common Linux packages
+linux_packages:
+  - curl
+  - wget
+  - unzip
+  - git
+  - htop
+  - iotop
+  - nethogs
+  - vim
+  - tree
+  - rsync
+  - bc
+  - lsof
+  - net-tools
+  - telnet
+  - nc
+  - tcpdump
+
+# Development packages
+linux_packages_development:
+  - build-essential
+  - python3-dev
+  - python3-pip
+  - nodejs
+  - npm
+  - git
+  - vim
+  - emacs
+
+# Monitoring packages
+linux_packages_monitoring:
+  - collectd
+  - nagios-plugins
+  - zabbix-agent
+  - prometheus-node-exporter
+  - sysstat
+  - iotop
+  - nethogs
+
+# Security packages
+linux_packages_security:
+  - fail2ban
+  - ufw
+  - auditd
+  - rsyslog
+  - logrotate
+  - aide
+  - lynis
+
+# =============================================================================
+# SYSTEM CONFIGURATION
+# =============================================================================
+
+# Kernel parameters
+sysctl_settings:
+  net.ipv4.ip_forward: 1
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv4.conf.all.log_martians: 1
+  net.ipv4.conf.default.log_martians: 1
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.tcp_syncookies: 1
+  net.ipv4.conf.all.rp_filter: 1
+  net.ipv4.conf.default.rp_filter: 1
+  net.ipv4.tcp_timestamps: 0
+  vm.swappiness: 10
+  vm.dirty_ratio: 15
+  vm.dirty_background_ratio: 5
+
+# Limits configuration
+limits_config:
+  - domain: "*"
+    type: soft
+    item: nofile
+    value: 65536
+  - domain: "*"
+    type: hard
+    item: nofile
+    value: 65536
+  - domain: "*"
+    type: soft
+    item: nproc
+    value: 65536
+  - domain: "*"
+    type: hard
+    item: nproc
+    value: 65536
+
+# =============================================================================
+# SECURITY CONFIGURATION
+# =============================================================================
+
+# SSH configuration
+ssh_config:
+  Port: 22
+  Protocol: 2
+  PermitRootLogin: no
+  PasswordAuthentication: no
+  PubkeyAuthentication: yes
+  AuthorizedKeysFile: ".ssh/authorized_keys"
+  StrictModes: yes
+  IgnoreRhosts: yes
+  RhostsRSAAuthentication: no
+  HostbasedAuthentication: no
+  PermitEmptyPasswords: no
+  ChallengeResponseAuthentication: no
+  X11Forwarding: no
+  PrintMotd: no
+  PrintLastLog: yes
+  TCPKeepAlive: yes
+  UsePrivilegeSeparation: yes
+  Subsystem: "sftp /usr/lib/openssh/sftp-server"
+  ClientAliveInterval: 300
+  ClientAliveCountMax: 2
+  MaxAuthTries: 3
+  MaxSessions: 10
+
+# Firewall configuration
+firewall_enabled: true
+firewall_default_policy: deny
+firewall_allow_ports:
+  - 22/tcp    # SSH
+  - 80/tcp    # HTTP
+  - 443/tcp   # HTTPS
+  - 514/udp   # Syslog
+  - 1514/tcp  # Wazuh
+
+# Fail2ban configuration
+fail2ban_enabled: true
+fail2ban_jails:
+  - name: sshd
+    enabled: true
+    port: ssh
+    filter: sshd
+    logpath: /var/log/auth.log
+    maxretry: 3
+    bantime: 3600
+    findtime: 600
+
+# =============================================================================
+# LOGGING AND AUDITING
+# =============================================================================
+
+# Rsyslog configuration
+rsyslog_enabled: true
+rsyslog_config:
+  - action(type="omfile" file="/var/log/auth.log" createMode="0640" dirCreateMode="0755")
+  - action(type="omfile" file="/var/log/syslog" createMode="0640" dirCreateMode="0755")
+  - action(type="omfile" file="/var/log/kern.log" createMode="0640" dirCreateMode="0755")
+
+# Logrotate configuration
+logrotate_enabled: true
+logrotate_retention: 30
+logrotate_compress: true
+logrotate_delaycompress: true
+
+# Audit configuration
+auditd_enabled: true
+audit_rules:
+  - "-a always,exit -F arch=b64 -S execve -k exec"
+  - "-a always,exit -F arch=b32 -S execve -k exec"
+  - "-a always,exit -F arch=b64 -S open,openat -F a2&03 -k access"
+  - "-a always,exit -F arch=b32 -S open,openat -F a2&03 -k access"
+  - "-a always,exit -F arch=b64 -S connect,listen,accept -k network"
+  - "-a always,exit -F arch=b32 -S connect,listen,accept -k network"
+
+# =============================================================================
+# PERFORMANCE MONITORING
+# =============================================================================
+
+# System monitoring
+sysstat_enabled: true
+sysstat_interval: 10
+sysstat_history: 7
+
+# Performance metrics collection
+collectd_enabled: false
+collectd_plugins:
+  - cpu
+  - memory
+  - interface
+  - disk
+  - load
+  - processes
+
+# Custom monitoring scripts
+monitoring_scripts:
+  - name: "disk_usage_check.sh"
+    path: "/usr/local/bin/disk_usage_check.sh"
+    interval: 300
+  - name: "memory_check.sh"
+    path: "/usr/local/bin/memory_check.sh"
+    interval: 300
+  - name: "process_monitor.sh"
+    path: "/usr/local/bin/process_monitor.sh"
+    interval: 60
+
+# =============================================================================
+# CRON JOBS
+# =============================================================================
+
+# System cron jobs
+system_cron_jobs:
+  - name: "System Update Check"
+    job: "/usr/bin/apt-get update > /dev/null 2>&1"
+    minute: "0"
+    hour: "2"
+    day: "*"
+    month: "*"
+    weekday: "0"  # Weekly on Sunday
+  - name: "Log Rotation"
+    job: "/usr/sbin/logrotate /etc/logrotate.conf"
+    minute: "0"
+    hour: "3"
+    day: "*"
+    month: "*"
+    weekday: "*"
+  - name: "Security Scan"
+    job: "/usr/bin/lynis audit system --quick"
+    minute: "0"
+    hour: "4"
+    day: "1"
+    month: "*"
+    weekday: "*"  # Monthly
+
+# User cron jobs
+user_cron_jobs:
+  - name: "Backup Home Directory"
+    job: "/usr/local/bin/backup_home.sh"
+    minute: "0"
+    hour: "1"
+    day: "*"
+    month: "*"
+    weekday: "*"
+
+# =============================================================================
+# BACKUP CONFIGURATION
+# =============================================================================
+
+# Backup settings
+backup_enabled: true
+backup_retention_days: 30
+backup_location: "/backup"
+backup_compression: gzip
+backup_encryption: true
+
+# Backup directories
+backup_directories:
+  - /etc
+  - /home
+  - /opt
+  - /var/log
+  - /usr/local
+
+# Backup exclusions
+backup_exclusions:
+  - "*.tmp"
+  - "*.log"
+  - "/tmp/*"
+  - "/var/tmp/*"
+  - "/var/cache/*"
+
+# =============================================================================
+# NETWORK CONFIGURATION
+# =============================================================================
+
+# Network interfaces
+network_interfaces:
+  - name: "eth0"
+    method: "dhcp"
+  - name: "eth1"
+    method: "static"
+    address: "192.168.1.100"
+    netmask: "255.255.255.0"
+    gateway: "192.168.1.1"
+
+# DNS configuration
+dns_nameservers:
+  - "8.8.8.8"
+  - "8.8.4.4"
+  - "1.1.1.1"
+
+dns_search_domains:
+  - "example.com"
+  - "localdomain"
+
+# Hosts file entries
+hosts_entries:
+  - ip: "127.0.0.1"
+    hostname: "localhost.localdomain"
+    aliases: ["localhost"]
+  - ip: "{{ inventory_hostname }}"
+    hostname: "{{ inventory_hostname }}.example.com"
+    aliases: ["{{ inventory_hostname }}"]
+
+# =============================================================================
+# TIME CONFIGURATION
+# =============================================================================
+
+# NTP configuration
+ntp_enabled: true
+ntp_servers:
+  - "0.pool.ntp.org"
+  - "1.pool.ntp.org"
+  - "2.pool.ntp.org"
+  - "3.pool.ntp.org"
+
+# Timezone
+timezone: "UTC"
+
+# =============================================================================
+# SERVICE CONFIGURATION
+# =============================================================================
+
+# Services to ensure are running
+linux_services_running:
+  - sshd
+  - cron
+  - rsyslog
+  - ufw
+
+# Services to ensure are stopped
+linux_services_stopped:
+  - telnet
+  - rsh
+  - rlogin
+
+# Service startup configuration
+linux_service_automatic:
+  - sshd
+  - cron
+  - rsyslog
+  - ufw
+  - fail2ban
+
+# =============================================================================
+# FILE SYSTEM CONFIGURATION
+# =============================================================================
+
+# File permissions
+file_permissions:
+  config: "0644"
+  executable: "0755"
+  private: "0600"
+  directory: "0755"
+
+# File ownership
+file_ownership:
+  config: "root:root"
+  logs: "root:adm"
+  web_content: "www-data:www-data"
+
+# Disk quotas
+disk_quota_enabled: false
+disk_quota_user: "1G"
+disk_quota_group: "10G"
+
+# =============================================================================
+# LINUX AGENT CONFIGURATION
+# =============================================================================
+
+# GLPI Agent settings
+glpi_agent_linux:
+  version: "{{ glpi_agent_version }}"
+  server_url: "{{ glpi_url }}"
+  tag: "{{ inventory_hostname }}"
+  task_interval: 3600
+  logfile: "/var/log/glpi-agent.log"
+  loglevel: "INFO"
+  daemon: true
+
+# Wazuh Agent settings
+wazuh_agent_linux:
+  version: "{{ wazuh_agent_version }}"
+  manager_ip: "{{ groups['wazuh_servers'][0] | default('wazuh-server.example.com') }}"
+  agent_name: "{{ inventory_hostname }}"
+  agent_group: "linux"
+  config_file: "/var/ossec/etc/ossec.conf"
+  log_file: "/var/ossec/logs/ossec.log"
+
+# =============================================================================
+# CUSTOM SCRIPTS AND TASKS
+# =============================================================================
+
+# Custom shell scripts
+linux_custom_scripts:
+  - name: "system_health_check.sh"
+    path: "/usr/local/bin/system_health_check.sh"
+    mode: "0755"
+  - name: "log_cleanup.sh"
+    path: "/usr/local/bin/log_cleanup.sh"
+    mode: "0755"
+  - name: "security_update.sh"
+    path: "/usr/local/bin/security_update.sh"
+    mode: "0755"
+
+# System maintenance scripts
+maintenance_scripts:
+  - name: "disk_cleanup.sh"
+    schedule: "daily"
+    time: "02:00"
+  - name: "log_rotation.sh"
+    schedule: "weekly"
+    time: "03:00"
+  - name: "security_scan.sh"
+    schedule: "monthly"
+    time: "04:00"
+
+# =============================================================================
+# TROUBLESHOOTING AND DIAGNOSTICS
+# =============================================================================
+
+# Diagnostic tools
+linux_diagnostic_tools:
+  - top
+  - htop
+  - iotop
+  - nethogs
+  - lsof
+  - netstat
+  - ss
+  - tcpdump
+  - strace
+  - ltrace
+
+# Common troubleshooting commands
+linux_troubleshooting_commands:
+  - "systemctl status"
+  - "journalctl -xe"
+  - "dmesg"
+  - "free -h"
+  - "df -h"
+  - "ps aux"
+  - "netstat -tulpn"
+  - "ss -tulpn"
+
+# Log files to check
+linux_log_files:
+  - /var/log/syslog
+  - /var/log/auth.log
+  - /var/log/kern.log
+  - /var/log/dmesg
+  - /var/log/messages
+
+# =============================================================================
+# COMPLIANCE AND SECURITY BASELINES
+# =============================================================================
+
+# Security baseline settings
+linux_security_baseline:
+  password_policy:
+    min_length: 12
+    min_upper: 1
+    min_lower: 1
+    min_number: 1
+    min_special: 1
+    max_age_days: 90
+    min_age_days: 1
+    history_count: 24
+  
+  account_lockout:
+    threshold: 5
+    duration: 1800
+    reset_time: 1800
+
+# File system security
+linux_filesystem_security:
+  sticky_bit_world_writable: true
+  suid_sgid_files: false
+  world_writable_files: false
+  unowned_files: false
+
+# =============================================================================
+# ENVIRONMENT-SPECIFIC OVERRIDES
+# =============================================================================
+
+# Production environment overrides
+production_linux_overrides:
+  firewall_enabled: true
+  fail2ban_enabled: true
+  auditd_enabled: true
+  backup_enabled: true
+  monitoring_enabled: true
+
+# Development environment overrides
+development_linux_overrides:
+  firewall_enabled: false
+  debug_mode: true
+  verbose_logging: true
+  development_packages: true
+
+# =============================================================================
+# CONDITIONAL VARIABLES
+# =============================================================================
+
+# Set variables based on conditions
+is_ubuntu: "{{ ansible_distribution == 'Ubuntu' }}"
+is_centos: "{{ ansible_distribution == 'CentOS' }}"
+is_debian: "{{ ansible_distribution == 'Debian' }}"
+is_rhel: "{{ ansible_distribution == 'RedHat' }}"
+is_fedora: "{{ ansible_distribution == 'Fedora' }}"
+
+# Package manager specific variables
+apt_update_cache: "{{ package_update_cache if is_ubuntu or is_debian else false }}"
+yum_update_cache: "{{ package_update_cache if is_centos or is_rhel or is_fedora else false }}"
+
+# Conditional package installation
+conditional_packages: >-
+  {{ linux_packages +
+     linux_packages_development if development_mode else [] +
+     linux_packages_monitoring if monitoring_enabled else [] +
+     linux_packages_security if security_hardening else [] }}
+
+# Conditional service management
+conditional_services: >-
+  {{ linux_services_running +
+     ['fail2ban'] if fail2ban_enabled else [] +
+     ['auditd'] if auditd_enabled else [] +
+     ['collectd'] if collectd_enabled else [] }}

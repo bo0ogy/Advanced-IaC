@@ -1,0 +1,430 @@
+---
+# Windows-specific variables
+# These variables apply to all Windows hosts in the inventory
+
+# =============================================================================
+# ANSIBLE CONNECTION SETTINGS
+# =============================================================================
+
+# Windows connection configuration
+ansible_connection: winrm
+ansible_winrm_transport: ntlm
+ansible_winrm_server_cert_validation: ignore
+ansible_port: 5986
+ansible_become_method: runas
+
+# Authentication settings
+ansible_user: DOMAIN\ansible
+ansible_become_user: DOMAIN\ansible
+ansible_become_password: "{{ vault_ansible_become_password }}"
+
+# WinRM specific settings
+ansible_winrm_operation_timeout_sec: 60
+ansible_winrm_read_timeout_sec: 70
+ansible_winrm_kerberos_delegation: yes
+
+# =============================================================================
+# WINDOWS PATHS AND DIRECTORIES
+# =============================================================================
+
+# System paths
+windows_system_drive: "C:"
+windows_program_files: "C:\\Program Files"
+windows_program_files_x86: "C:\\Program Files (x86)"
+windows_system32: "C:\\Windows\\System32"
+windows_temp_dir: "C:\\temp"
+windows_logs_dir: "C:\\Windows\\Logs"
+
+# Application paths
+glpi_agent_path: "C:\\Program Files\\GLPI-Agent"
+wazuh_agent_path: "C:\\Program Files (x86)\\ossec-agent"
+ansible_temp_path: "C:\\temp\\ansible"
+
+# =============================================================================
+# WINDOWS FEATURES AND ROLES
+# =============================================================================
+
+# Common Windows features to install
+windows_features:
+  - TelnetClient
+  - NetFx3
+  - NetFx4Extended-ASPNET45
+  - Microsoft-Windows-NetFx3-OC-Package
+  - Microsoft-Windows-NetFx4-US-OC-Package
+  - Microsoft-Windows-NetFx-US-OC-Package
+  - Remote-Desktop-Services
+  - Windows-Defender-Features
+
+# Optional features for specific roles
+windows_features_web:
+  - Web-Server
+  - Web-Mgmt-Tools
+  - Web-Scripting-Tools
+  - Web-Asp-Net45
+  - Web-Net-Ext45
+
+windows_features_domain:
+  - AD-Domain-Services
+  - DNS
+  - DHCP
+
+# =============================================================================
+# WINDOWS PACKAGES
+# =============================================================================
+
+# Common Windows applications
+windows_packages:
+  - 7zip
+  - notepadplusplus
+  - googlechrome
+  - firefox
+  - vlc
+  - adobereader
+  - sysinternals
+
+# Development tools
+windows_packages_development:
+  - vscode
+  - git
+  - python3
+  - jdk8
+  - putty
+
+# Monitoring tools
+windows_packages_monitoring:
+  - procmon
+  - procexp
+  - autoruns
+  - tcpview
+
+# =============================================================================
+# POWERSHELL SETTINGS
+# =============================================================================
+
+# PowerShell execution policy
+powershell_execution_policy: RemoteSigned
+powershell_script_execution: true
+
+# PowerShell modules to install
+powershell_modules:
+  - PSWindowsUpdate
+  - PowerShellGet
+  - PackageManagement
+  - ActiveDirectory
+  - FailoverClusters
+
+# PowerShell gallery settings
+powershell_gallery_repository: PSGallery
+powershell_gallery_install_policy: Trusted
+
+# =============================================================================
+# WINDOWS SECURITY SETTINGS
+# =============================================================================
+
+# Windows Defender configuration
+windows_defender_enabled: true
+windows_defender_realtime: true
+windows_defender_cloud_protection: true
+
+# Windows Firewall settings
+windows_firewall_enabled: true
+windows_firewall_profiles:
+  - Domain
+  - Private
+  - Public
+
+# User Account Control (UAC)
+windows_uac_enabled: true
+windows_uac_prompt_behavior: 5
+
+# Windows Update settings
+windows_update_enabled: true
+windows_update_auto: true
+windows_update_schedule: "Daily"
+
+# =============================================================================
+# WINDOWS SERVICES CONFIGURATION
+# =============================================================================
+
+# Services to ensure are running
+windows_services_running:
+  - WinRM
+  - EventLog
+  - BITS
+  - wuauserv
+  - LanmanServer
+  - LanmanWorkstation
+
+# Services to ensure are stopped
+windows_services_stopped:
+  - Telnet
+  - FTPSVC
+
+# Service startup types
+windows_service_automatic:
+  - WinRM
+  - EventLog
+  - BITS
+  - wuauserv
+
+windows_service_manual:
+  - LanmanServer
+  - LanmanWorkstation
+
+# =============================================================================
+# PERFORMANCE MONITORING
+# =============================================================================
+
+# Performance counters to monitor
+windows_perfmon_counters:
+  - "\\Processor(_Total)\\% Processor Time"
+  - "\\Memory\\Available MBytes"
+  - "\\PhysicalDisk(_Total)\\Avg. Disk Queue Length"
+  - "\\Network Interface(*)\\Bytes Total/sec"
+  - "\\System\\Processes"
+  - "\\System\\Threads"
+
+# Performance thresholds
+windows_perfmon_thresholds:
+  cpu_usage: 80
+  memory_available: 1024  # MB
+  disk_queue_length: 2
+  network_bytes_per_sec: 1000000
+
+# =============================================================================
+# LOGGING AND AUDITING
+# =============================================================================
+
+# Windows Event Log settings
+windows_event_log_max_size: 20MB
+windows_event_log_retention: 30
+
+# Event logs to monitor
+windows_event_logs:
+  - Application
+  - System
+  - Security
+  - Microsoft-Windows-WinRM/Operational
+  - Microsoft-Windows-PowerShell/Operational
+
+# Audit policy settings
+windows_audit_policy:
+  - Account Logon
+  - Account Management
+  - Directory Service Access
+  - Object Access
+  - Policy Change
+  - Privilege Use
+  - Process Tracking
+  - System Events
+
+# =============================================================================
+# WINDOWS NETWORK CONFIGURATION
+# =============================================================================
+
+# Network adapter settings
+windows_network_adapter_mtu: 1500
+windows_network_adapter_dns_suffix: example.com
+
+# DNS settings
+windows_dns_primary: "192.168.1.1"
+windows_dns_secondary: "192.168.1.2"
+windows_dns_suffix: "example.com"
+
+# WINS settings (if needed)
+windows_wins_enabled: false
+windows_wins_primary: ""
+windows_wins_secondary: ""
+
+# =============================================================================
+# WINDOWS TIME CONFIGURATION
+# =============================================================================
+
+# NTP configuration
+windows_ntp_server: "time.google.com"
+windows_ntp_enabled: true
+windows_ntp_type: N5
+
+# Time zone
+windows_timezone: "UTC"
+
+# =============================================================================
+# DISK AND FILE SYSTEM
+# =============================================================================
+
+# Disk quotas
+windows_disk_quota_enabled: false
+windows_disk_quota_limit: 10GB
+windows_disk_quota_warning: 8GB
+
+# File system settings
+windows_ntfs_compression: false
+windows_ntfs_encryption: false
+
+# Temporary files cleanup
+windows_temp_cleanup_enabled: true
+windows_temp_retention_days: 7
+
+# =============================================================================
+# BACKUP CONFIGURATION
+# =============================================================================
+
+# Windows Server Backup
+windows_backup_enabled: false
+windows_backup_target: "\\backup-server\backups"
+windows_backup_schedule: "03:00"
+windows_backup_retention: 30
+
+# System state backup
+windows_system_state_backup: true
+windows_system_state_schedule: "04:00"
+
+# =============================================================================
+# ACTIVE DIRECTORY INTEGRATION
+# =============================================================================
+
+# Domain join settings
+windows_domain_join: false
+windows_domain_name: "example.com"
+windows_domain_ou: "OU=Computers,DC=example,DC=com"
+
+# Group policy settings
+windows_gpo_update_interval: 90
+windows_gpo_background_refresh: true
+
+# =============================================================================
+# REMOTE DESKTOP CONFIGURATION
+# =============================================================================
+
+# RDP settings
+windows_rdp_enabled: false
+windows_rdp_max_connections: 2
+windows_rdp_network_level_auth: true
+windows_rdp_require_secure_auth: true
+
+# RDP firewall rules
+windows_rdp_firewall_enabled: false
+windows_rdp_port: 3389
+
+# =============================================================================
+# WINDOWS AGENT CONFIGURATION
+# =============================================================================
+
+# GLPI Agent settings
+glpi_agent_windows:
+  version: "{{ glpi_agent_version }}"
+  server_url: "{{ glpi_url }}"
+  tag: "{{ inventory_hostname }}"
+  task_interval: 3600
+  run_now: true
+  addlocal: "All"
+
+# Wazuh Agent settings
+wazuh_agent_windows:
+  version: "{{ wazuh_agent_version }}"
+  manager_ip: "{{ groups['wazuh_servers'][0] | default('wazuh-server.example.com') }}"
+  agent_name: "{{ inventory_hostname }}"
+  agent_group: "windows"
+  start_mode: "auto"
+
+# =============================================================================
+# CUSTOM SCRIPTS AND TASKS
+# =============================================================================
+
+# Custom PowerShell scripts
+windows_custom_scripts:
+  - name: "system_health_check.ps1"
+    path: "{{ windows_temp_dir }}\\system_health_check.ps1"
+    schedule: "daily"
+  - name: "log_cleanup.ps1"
+    path: "{{ windows_temp_dir }}\\log_cleanup.ps1"
+    schedule: "weekly"
+
+# Scheduled tasks
+windows_scheduled_tasks:
+  - name: "Ansible Health Check"
+    command: "powershell.exe -ExecutionPolicy Bypass -File {{ windows_temp_path }}\\health_check.ps1"
+    trigger: "daily"
+    time: "09:00"
+  - name: "Log Cleanup"
+    command: "powershell.exe -ExecutionPolicy Bypass -File {{ windows_temp_path }}\\log_cleanup.ps1"
+    trigger: "weekly"
+    day: "sunday"
+    time: "02:00"
+
+# =============================================================================
+# TROUBLESHOOTING AND DIAGNOSTICS
+# =============================================================================
+
+# Diagnostic tools
+windows_diagnostic_tools:
+  - systeminfo
+  - msinfo32
+  - perfmon
+  - eventvwr
+  - services.msc
+  - taskschd.msc
+
+# Common troubleshooting commands
+windows_troubleshooting_commands:
+  - "Get-EventLog -LogName System -Newest 50"
+  - "Get-Service | Where-Object {$_.Status -eq 'Stopped'}"
+  - "Get-Process | Sort-Object CPU -Descending"
+  - "Test-Connection -ComputerName localhost"
+
+# =============================================================================
+# COMPLIANCE AND SECURITY BASELINES
+# =============================================================================
+
+# Security baseline settings
+windows_security_baseline:
+  password_policy:
+    complexity_enabled: true
+    minimum_length: 12
+    max_age_days: 90
+    min_age_days: 1
+    history_count: 24
+  
+  account_lockout:
+    threshold: 5
+    duration: 30
+    reset_window: 30
+
+# Audit settings for compliance
+windows_compliance_audit:
+  logon_events: success,failure
+  privilege_use: success,failure
+  process_creation: success,failure
+  object_access: failure
+  policy_change: success,failure
+
+# =============================================================================
+# ENVIRONMENT-SPECIFIC OVERRIDES
+# =============================================================================
+
+# Production environment overrides
+production_windows_overrides:
+  windows_defender_realtime: true
+  windows_firewall_enabled: true
+  windows_audit_policy_enabled: true
+  windows_backup_enabled: true
+
+# Development environment overrides
+development_windows_overrides:
+  windows_defender_realtime: false
+  windows_firewall_enabled: false
+  windows_rdp_enabled: true
+  windows_debug_mode: true
+
+# =============================================================================
+# CONDITIONAL VARIABLES
+# =============================================================================
+
+# Set variables based on conditions
+is_windows_server: "{{ ansible_os_name | default('') | regex_search('Server') }}"
+is_windows_desktop: "{{ ansible_os_name | default('') | regex_search('Windows (10|11)') }}"
+is_domain_joined: "{{ ansible_domain | default('') != '' }}"
+
+# Conditional service management
+windows_core_services: "{{ windows_services_running + (windows_service_automatic if is_windows_server else []) }}"
+windows_optional_features: "{{ windows_features + (windows_features_web if 'web' in group_names else []) + (windows_features_domain if is_domain_joined else []) }}"

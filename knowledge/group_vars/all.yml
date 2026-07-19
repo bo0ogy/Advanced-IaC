@@ -1,0 +1,319 @@
+---
+# Global variables for all hosts
+# These variables apply to all hosts in the inventory
+
+# =============================================================================
+# ANSIBLE CONFIGURATION
+# =============================================================================
+
+# Default user for SSH connections
+ansible_user: ansible
+
+# SSH private key file
+ansible_ssh_private_key_file: ~/.ssh/ansible_id_rsa
+
+# Common connection settings
+ansible_ssh_common_args: '-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null'
+
+# =============================================================================
+# SYSTEM CONFIGURATION
+# =============================================================================
+
+# Time settings
+timezone: UTC
+ntp_servers:
+  - "0.pool.ntp.org"
+  - "1.pool.ntp.org"
+  - "2.pool.ntp.org"
+
+# Common packages to install on all systems
+common_packages:
+  - curl
+  - wget
+  - unzip
+  - git
+  - htop
+  - vim
+  - tree
+  - rsync
+
+# Logging configuration
+log_level: INFO
+log_retention_days: 30
+log_directory: /var/log/ansible
+
+# =============================================================================
+# SECURITY SETTINGS
+# =============================================================================
+
+# SSH key configuration
+ssh_key_algorithm: ed25519
+ssh_key_bits: 4096
+
+# Password policies
+password_min_length: 12
+password_complexity: true
+
+# Firewall settings
+firewall_enabled: true
+default_firewall_policy: deny
+
+# =============================================================================
+# BACKUP CONFIGURATION
+# =============================================================================
+
+backup_enabled: true
+backup_retention_days: 7
+backup_location: /backup
+backup_schedule: "0 2 * * *"  # Daily at 2 AM
+backup_compression: gzip
+
+# Backup directories
+backup_directories:
+  - /etc
+  - /home
+  - /opt
+  - /var/log
+
+# =============================================================================
+# MONITORING CONFIGURATION
+# =============================================================================
+
+monitoring_enabled: true
+monitoring_server: "{{ groups['monitoring'][0] | default('monitoring.example.com') }}"
+monitoring_port: 514
+monitoring_protocol: udp
+
+# Metrics collection
+metrics_interval: 60
+metrics_retention_days: 30
+
+# Alert settings
+alert_email: admin@example.com
+alert_threshold_cpu: 80
+alert_threshold_memory: 85
+alert_threshold_disk: 90
+
+# =============================================================================
+# NETWORK CONFIGURATION
+# =============================================================================
+
+# DNS settings
+dns_servers:
+  - "8.8.8.8"
+  - "8.8.4.4"
+  - "1.1.1.1"
+
+# Network time servers
+time_servers:
+  - "time.google.com"
+  - "pool.ntp.org"
+
+# Proxy settings (if needed)
+proxy_enabled: false
+proxy_http: ""
+proxy_https: ""
+proxy_no_proxy: "localhost,127.0.0.1,.local,.example.com"
+
+# =============================================================================
+# APPLICATION VERSIONS
+# =============================================================================
+
+# GLPI Configuration
+glpi_version: "10.0.0"
+glpi_agent_version: "1.5.2"
+
+# Wazuh Configuration
+wazuh_version: "4.3.0"
+wazuh_agent_version: "4.3.0"
+
+# Elasticsearch Configuration
+elasticsearch_version: "7.10.2"
+
+# Kibana Configuration
+kibana_version: "7.10.2"
+
+# =============================================================================
+# SERVICE URLS AND ENDPOINTS
+# =============================================================================
+
+# GLPI URLs
+glpi_url: "https://{{ groups['glpi_servers'][0] | default('glpi.example.com') }}"
+glpi_api_url: "{{ glpi_url }}/apirest.php"
+
+# Wazuh URLs
+wazuh_url: "https://{{ groups['wazuh_servers'][0] | default('wazuh.example.com') }}"
+wazuh_api_url: "{{ wazuh_url }}:55000"
+kibana_url: "http://{{ groups['wazuh_servers'][0] | default('wazuh.example.com') }}:5601"
+
+# =============================================================================
+# DATABASE CONFIGURATION
+# =============================================================================
+
+# MySQL/MariaDB settings
+mysql_root_password: "{{ vault_mysql_root_password }}"
+mysql_port: 3306
+mysql_max_connections: 200
+mysql_innodb_buffer_pool_size: "1G"
+
+# PostgreSQL settings (if used)
+postgresql_port: 5432
+postgresql_max_connections: 100
+
+# =============================================================================
+# PERFORMANCE TUNING
+# =============================================================================
+
+# System performance settings
+system_swappiness: 10
+system_file_max: 65536
+system_process_limit: 65536
+
+# Java settings (for Elasticsearch/Kibana)
+java_heap_size: "1G"
+java_max_heap_size: "2G"
+
+# =============================================================================
+# SECURITY COMPLIANCE
+# =============================================================================
+
+# Compliance frameworks
+compliance_standards:
+  - "ISO27001"
+  - "NIST800-53"
+  - "GDPR"
+
+# Security scanning
+security_scan_enabled: true
+security_scan_schedule: "0 3 * * 0"  # Weekly on Sunday at 3 AM
+vulnerability_scan_enabled: true
+
+# =============================================================================
+# AUTOMATION SETTINGS
+# =============================================================================
+
+# Automation schedules
+automation_schedule_discovery: "0 1 * * 0"  # Weekly on Sunday at 1 AM
+automation_schedule_backup: "0 2 * * *"     # Daily at 2 AM
+automation_schedule_maintenance: "0 3 * * 0"  # Weekly on Sunday at 3 AM
+
+# Automation timeouts
+automation_timeout_discovery: 1800
+automation_timeout_deployment: 3600
+automation_timeout_validation: 600
+
+# =============================================================================
+# NOTIFICATION SETTINGS
+# =============================================================================
+
+# Email notifications
+email_enabled: true
+email_smtp_server: smtp.example.com
+email_smtp_port: 587
+email_smtp_use_tls: true
+email_from: ansible@example.com
+email_to:
+  - admin@example.com
+  - ops@example.com
+
+# Slack notifications (if enabled)
+slack_enabled: false
+slack_webhook_url: "{{ vault_slack_webhook_url }}"
+slack_channel: "#ansible-alerts"
+
+# =============================================================================
+# DEVELOPMENT AND TESTING
+# =============================================================================
+
+# Development environment settings
+development_mode: false
+debug_mode: false
+test_mode: false
+
+# Testing configuration
+test_timeout: 300
+test_parallelism: 10
+test_retries: 3
+
+# =============================================================================
+# MAINTENANCE AND OPERATIONS
+# =============================================================================
+
+# Maintenance windows
+maintenance_window_start: "02:00"
+maintenance_window_end: "04:00"
+maintenance_days: ["saturday", "sunday"]
+
+# Update settings
+auto_update_enabled: false
+update_schedule: "0 4 * * 0"  # Weekly on Sunday at 4 AM
+update_reboot_required: false
+
+# =============================================================================
+# DISASTER RECOVERY
+# =============================================================================
+
+# Disaster recovery settings
+disaster_recovery_enabled: true
+dr_site_enabled: false
+dr_replication_enabled: false
+
+# Recovery point objectives
+rpo_hours: 24
+rto_hours: 4
+
+# =============================================================================
+# CUSTOMIZATION
+# =============================================================================
+
+# Custom scripts and tools
+custom_scripts_enabled: true
+custom_scripts_path: /opt/custom-scripts
+
+# Custom monitoring
+custom_monitors_enabled: false
+custom_monitor_config_path: /etc/custom-monitors
+
+# =============================================================================
+# ENVIRONMENT-SPECIFIC SETTINGS
+# =============================================================================
+
+# Environment detection
+environment: "{{ 'production' if 'production' in group_names else ('development' if 'development' in group_names else 'unknown') }}"
+
+# Environment-specific overrides
+production_settings:
+  backup_retention_days: 30
+  monitoring_interval: 30
+  security_scan_enabled: true
+
+development_settings:
+  backup_retention_days: 7
+  monitoring_interval: 60
+  security_scan_enabled: false
+  debug_mode: true
+
+# =============================================================================
+# VAULTED VARIABLES (REFERENCES)
+# =============================================================================
+
+# These variables should be defined in vault files
+# vault_mysql_root_password
+# vault_glpi_db_password
+# vault_glpi_admin_password
+# vault_wazuh_api_password
+# vault_ansible_become_password
+# vault_slack_webhook_url
+# vault_service_account_password
+# vault_ssl_certificate_key
+# vault_ssl_certificate_chain
+
+# =============================================================================
+# CONDITIONAL VARIABLES
+# =============================================================================
+
+# Set variables based on conditions
+is_production: "{{ environment == 'production' }}"
+is_development: "{{ environment == 'development' }}"
+monitoring_active: "{{ monitoring_enabled and is_production }}"
+backup_active: "{{ backup_enabled and (is_production or is_development) }}"

@@ -1,0 +1,607 @@
+---
+# Wazuh Deployment Playbook
+# Deploys Wazuh server and agents
+
+- name: Wazuh Server Deployment
+  hosts: wazuh_servers
+  become: yes
+  vars:
+    wazuh_version: "4.3.0"
+    wazuh_manager_port: 1514
+    wazuh_api_port: 55000
+    wazuh_api_user: "wazuh"
+    wazuh_api_password: "{{ vault_wazuh_api_password }}"
+    elasticsearch_version: "7.10.2"
+    kibana_version: "7.10.2"
+    deployment_timeout: 2400
+  
+  tasks:
+    - name: Start Wazuh server deployment
+      debug:
+        msg: "Starting Wazuh server deployment on {{ inventory_hostname }}"
+    
+    - name: Create deployment timestamp
+      set_fact:
+        wazuh_deployment_timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Update system packages
+      package:
+        update_cache: yes
+        upgrade: dist
+      when: ansible_os_family == "Debian"
+      register: system_update
+    
+    - name: Update system packages (RedHat)
+      package:
+        update_cache: yes
+        upgrade: yes
+      when: ansible_os_family == "RedHat"
+      register: system_update
+    
+    - name: Add Wazuh repository GPG key
+      apt_key:
+        url: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: wazuh_gpg_key
+    
+    - name: Add Wazuh repository
+      apt_repository:
+        repo: "deb https://packages.wazuh.com/4.x/apt/ stable main"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: wazuh_repo
+    
+    - name: Add Wazuh repository (RedHat)
+      yum_repository:
+        name: wazuh
+        description: Wazuh repository
+        baseurl: "https://packages.wazuh.com/4.x/yum/"
+        gpgkey: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"
+        gpgcheck: yes
+        enabled: yes
+      when: ansible_os_family == "RedHat"
+      register: wazuh_repo
+    
+    - name: Add Elasticsearch repository GPG key
+      apt_key:
+        url: "https://artifacts.elastic.co/GPG-KEY-elasticsearch"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: es_gpg_key
+    
+    - name: Add Elasticsearch repository
+      apt_repository:
+        repo: "deb https://artifacts.elastic.co/packages/7.x/apt stable main"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: es_repo
+    
+    - name: Add Elasticsearch repository (RedHat)
+      yum_repository:
+        name: elasticsearch
+        description: Elasticsearch repository
+        baseurl: "https://artifacts.elastic.co/packages/7.x/yum"
+        gpgkey: "https://artifacts.elastic.co/GPG-KEY-elasticsearch"
+        gpgcheck: yes
+        enabled: yes
+      when: ansible_os_family == "RedHat"
+      register: es_repo
+    
+    - name: Install Java
+      package:
+        name:
+          - openjdk-11-jdk
+        state: present
+      when: ansible_os_family == "Debian"
+      register: java_install
+    
+    - name: Install Java (RedHat)
+      package:
+        name:
+          - java-11-openjdk
+          - java-11-openjdk-devel
+        state: present
+      when: ansible_os_family == "RedHat"
+      register: java_install
+    
+    - name: Install Elasticsearch
+      package:
+        name: "elasticsearch={{ elasticsearch_version }}"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: es_install
+    
+    - name: Install Elasticsearch (RedHat)
+      package:
+        name: elasticsearch
+        state: present
+      when: ansible_os_family == "RedHat"
+      register: es_install
+    
+    - name: Configure Elasticsearch
+      template:
+        src: ../templates/elasticsearch.yml.j2
+        dest: /etc/elasticsearch/elasticsearch.yml
+        owner: root
+        group: elasticsearch
+        mode: '0660'
+      notify: restart elasticsearch
+      register: es_config
+    
+    - name: Configure JVM options for Elasticsearch
+      template:
+        src: ../templates/jvm.options.j2
+        dest: /etc/elasticsearch/jvm.options.d/custom.options
+        owner: root
+        group: elasticsearch
+        mode: '0660'
+      notify: restart elasticsearch
+      register: es_jvm_config
+    
+    - name: Start and enable Elasticsearch
+      service:
+        name: elasticsearch
+        state: started
+        enabled: yes
+      register: es_service
+    
+    - name: Wait for Elasticsearch to be ready
+      uri:
+        url: "http://localhost:9200/_cluster/health"
+        method: GET
+        status_code: 200
+      register: es_health
+      retries: 30
+      delay: 10
+      until: es_health.status == 200
+    
+    - name: Install Kibana
+      package:
+        name: "kibana={{ kibana_version }}"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: kibana_install
+    
+    - name: Install Kibana (RedHat)
+      package:
+        name: kibana
+        state: present
+      when: ansible_os_family == "RedHat"
+      register: kibana_install
+    
+    - name: Configure Kibana
+      template:
+        src: ../templates/kibana.yml.j2
+        dest: /etc/kibana/kibana.yml
+        owner: root
+        group: kibana
+        mode: '0660'
+      notify: restart kibana
+      register: kibana_config
+    
+    - name: Start and enable Kibana
+      service:
+        name: kibana
+        state: started
+        enabled: yes
+      register: kibana_service
+    
+    - name: Wait for Kibana to be ready
+      uri:
+        url: "http://localhost:5601/api/status"
+        method: GET
+        status_code: 200
+      register: kibana_health
+      retries: 30
+      delay: 10
+      until: kibana_health.status == 200
+    
+    - name: Install Wazuh Manager
+      package:
+        name: "wazuh-manager={{ wazuh_version }}*"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: wazuh_manager_install
+    
+    - name: Install Wazuh Manager (RedHat)
+      package:
+        name: wazuh-manager
+        state: present
+      when: ansible_os_family == "RedHat"
+      register: wazuh_manager_install
+    
+    - name: Configure Wazuh Manager
+      template:
+        src: ../templates/ossec.conf.j2
+        dest: /var/ossec/etc/ossec.conf
+        owner: root
+        group: ossec
+        mode: '0660'
+      notify: restart wazuh-manager
+      register: wazuh_manager_config
+    
+    - name: Configure Wazuh local internal options
+      template:
+        src: ../templates/local_internal_options.conf.j2
+        dest: /var/ossec/etc/local_internal_options.conf
+        owner: root
+        group: ossec
+        mode: '0660'
+      register: wazuh_internal_config
+    
+    - name: Install Wazuh API
+      package:
+        name: "wazuh-api={{ wazuh_version }}*"
+        state: present
+      when: ansible_os_family == "Debian"
+      register: wazuh_api_install
+    
+    - name: Install Wazuh API (RedHat)
+      package:
+        name: wazuh-api
+        state: present
+      when: ansible_os_family == "RedHat"
+      register: wazuh_api_install
+    
+    - name: Configure Wazuh API
+      template:
+        src: ../templates/api.yaml.j2
+        dest: /var/ossec/api/configuration/api.yaml
+        owner: root
+        group: ossec
+        mode: '0660'
+      notify: restart wazuh-api
+      register: wazuh_api_config
+    
+    - name: Create Wazuh API user
+      shell: |
+        cd /var/ossec/api/configuration/auth
+        htpasswd -b -c user.auth {{ wazuh_api_user }} {{ wazuh_api_password }}
+      notify: restart wazuh-api
+      register: wazuh_api_user_create
+    
+    - name: Start and enable Wazuh services
+      service:
+        name: "{{ item }}"
+        state: started
+        enabled: yes
+      loop:
+        - wazuh-manager
+        - wazuh-api
+      register: wazuh_services
+    
+    - name: Install Wazuh Kibana plugin
+      shell: |
+        sudo -u kibana /usr/share/kibana/bin/kibana-plugin install https://packages.wazuh.com/4.x/ui/kibana/wazuh_kibana-{{ wazuh_version }}_7.10.2-1.zip
+      args:
+        creates: /usr/share/kibana/plugins/wazuh
+      notify: restart kibana
+      register: wazuh_plugin_install
+    
+    - name: Configure firewall
+      block:
+        - name: Allow Wazuh ports (UFW)
+          ufw:
+            rule: allow
+            port: "{{ item }}"
+            proto: tcp
+          loop:
+            - "1514"
+            - "1515"
+            - "55000"
+            - "5601"
+          when: ansible_os_family == "Debian"
+        
+        - name: Allow Wazuh ports (firewalld)
+          firewalld:
+            port: "{{ item }}/tcp"
+            permanent: yes
+            state: enabled
+            immediate: yes
+          loop:
+            - "1514"
+            - "1515"
+            - "55000"
+            - "5601"
+          when: ansible_os_family == "RedHat"
+      register: firewall_config
+    
+    - name: Test Elasticsearch
+      uri:
+        url: "http://localhost:9200/_cluster/health"
+        method: GET
+        status_code: 200
+      register: es_test
+    
+    - name: Test Kibana
+      uri:
+        url: "http://localhost:5601/api/status"
+        method: GET
+        status_code: 200
+      register: kibana_test
+    
+    - name: Test Wazuh Manager
+      command: /var/ossec/bin/ossec-control status
+      register: wazuh_manager_test
+    
+    - name: Test Wazuh API
+      uri:
+        url: "https://localhost:55000"
+        method: GET
+        user: "{{ wazuh_api_user }}"
+        password: "{{ wazuh_api_password }}"
+        validate_certs: no
+        status_code: 200
+      register: wazuh_api_test
+    
+    - name: Generate Wazuh server deployment report
+      set_fact:
+        wazuh_server_report:
+          hostname: "{{ inventory_hostname }}"
+          deployment_time: "{{ ansible_date_time.epoch | int - wazuh_deployment_timestamp | int }}"
+          wazuh_version: "{{ wazuh_version }}"
+          elasticsearch: "{{ 'UP' if es_test.status == 200 else 'DOWN' }}"
+          kibana: "{{ 'UP' if kibana_test.status == 200 else 'DOWN' }}"
+          wazuh_manager: "{{ 'RUNNING' if 'wazuh-manager is running' in wazuh_manager_test.stdout else 'STOPPED' }}"
+          wazuh_api: "{{ 'UP' if wazuh_api_test.status == 200 else 'DOWN' }}"
+          api_url: "https://{{ inventory_hostname }}:55000"
+          kibana_url: "http://{{ inventory_hostname }}:5601"
+          timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Save Wazuh server deployment report
+      copy:
+        content: "{{ wazuh_server_report | to_nice_json }}"
+        dest: "reports/wazuh_server_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
+      delegate_to: localhost
+    
+    - name: Display Wazuh server deployment summary
+      debug:
+        msg:
+          - "Wazuh server deployment completed on {{ inventory_hostname }}"
+          - "Deployment time: {{ wazuh_server_report.deployment_time }} seconds"
+          - "Wazuh version: {{ wazuh_server_report.wazuh_version }}"
+          - "Elasticsearch: {{ wazuh_server_report.elasticsearch }}"
+          - "Kibana: {{ wazuh_server_report.kibana }}"
+          - "Wazuh Manager: {{ wazuh_server_report.wazuh_manager }}"
+          - "Wazuh API: {{ wazuh_server_report.wazuh_api }}"
+          - "API URL: {{ wazuh_server_report.api_url }}"
+          - "Kibana URL: {{ wazuh_server_report.kibana_url }}"
+
+  handlers:
+    - name: restart elasticsearch
+      service:
+        name: elasticsearch
+        state: restarted
+    
+    - name: restart kibana
+      service:
+        name: kibana
+        state: restarted
+    
+    - name: restart wazuh-manager
+      service:
+        name: wazuh-manager
+        state: restarted
+    
+    - name: restart wazuh-api
+      service:
+        name: wazuh-api
+        state: restarted
+
+- name: Wazuh Agent Deployment
+  hosts: wazuh_agents:!wazuh_servers
+  vars:
+    wazuh_agent_version: "4.3.0"
+    wazuh_manager_ip: "{{ groups['wazuh_servers'][0] }}"
+    wazuh_agent_name: "{{ inventory_hostname }}"
+    wazuh_agent_group: "{{ ansible_os_family | lower }}"
+    agent_deployment_timeout: 600
+  
+  tasks:
+    - name: Start Wazuh agent deployment
+      debug:
+        msg: "Starting Wazuh agent deployment on {{ inventory_hostname }}"
+    
+    - name: Create agent deployment timestamp
+      set_fact:
+        wazuh_agent_deployment_timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Deploy Wazuh agent on Windows
+      include_tasks: ../tasks/deploy_wazuh_agent_windows.yml
+      when: ansible_os_family == "Windows"
+      vars:
+        manager_ip: "{{ wazuh_manager_ip }}"
+        agent_name: "{{ wazuh_agent_name }}"
+        agent_group: "{{ wazuh_agent_group }}"
+    
+    - name: Deploy Wazuh agent on Linux
+      include_tasks: ../tasks/deploy_wazuh_agent_linux.yml
+      when: ansible_os_family in ["Debian", "RedHat"]
+      vars:
+        manager_ip: "{{ wazuh_manager_ip }}"
+        agent_name: "{{ wazuh_agent_name }}"
+        agent_group: "{{ wazuh_agent_group }}"
+    
+    - name: Test Wazuh agent service
+      block:
+        - name: Check Wazuh agent service (Linux)
+          service:
+            name: wazuh-agent
+          register: agent_service
+          when: ansible_os_family in ["Debian", "RedHat"]
+        
+        - name: Check Wazuh agent service (Windows)
+          win_service_info:
+            name: OssecSvc
+          register: agent_service
+          when: ansible_os_family == "Windows"
+        
+        - name: Test agent connectivity
+          shell: >
+            /var/ossec/bin/agent_control -i
+          when: ansible_os_family in ["Debian", "RedHat"]
+          register: agent_connectivity
+        
+        - name: Test agent connectivity (Windows)
+          win_shell: >
+            "& 'C:\\Program Files (x86)\\ossec-agent\\agent-control.exe' -i"
+          when: ansible_os_family == "Windows"
+          register: agent_connectivity
+      rescue:
+        - name: Handle agent test failure
+          set_fact:
+            agent_service:
+              state: "stopped"
+          debug:
+            msg: "Wazuh agent test failed on {{ inventory_hostname }}"
+    
+    - name: Generate Wazuh agent deployment report
+      set_fact:
+        wazuh_agent_report:
+          hostname: "{{ inventory_hostname }}"
+          deployment_time: "{{ ansible_date_time.epoch | int - wazuh_agent_deployment_timestamp | int }}"
+          agent_version: "{{ wazuh_agent_version }}"
+          manager_ip: "{{ wazuh_manager_ip }}"
+          agent_name: "{{ wazuh_agent_name }}"
+          agent_group: "{{ wazuh_agent_group }}"
+          service_status: "{{ agent_service.state | default('unknown') }}"
+          connectivity_test: "{{ 'PASS' if agent_connectivity.rc == 0 else 'FAIL' }}"
+          timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Save Wazuh agent deployment report
+      copy:
+        content: "{{ wazuh_agent_report | to_nice_json }}"
+        dest: "reports/wazuh_agent_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
+      delegate_to: localhost
+    
+    - name: Display Wazuh agent deployment summary
+      debug:
+        msg:
+          - "Wazuh agent deployment completed on {{ inventory_hostname }}"
+          - "Deployment time: {{ wazuh_agent_report.deployment_time }} seconds"
+          - "Agent version: {{ wazuh_agent_report.agent_version }}"
+          - "Manager IP: {{ wazuh_agent_report.manager_ip }}"
+          - "Agent name: {{ wazuh_agent_report.agent_name }}"
+          - "Agent group: {{ wazuh_agent_report.agent_group }}"
+          - "Service status: {{ wazuh_agent_report.service_status }}"
+          - "Connectivity test: {{ wazuh_agent_report.connectivity_test }}"
+
+- name: Wazuh Agent Registration
+  hosts: wazuh_servers
+  vars:
+    wazuh_api_user: "wazuh"
+    wazuh_api_password: "{{ vault_wazuh_api_password }}"
+    agent_registration_timeout: 300
+  
+  tasks:
+    - name: Start agent registration phase
+      debug:
+        msg: "Starting Wazuh agent registration on {{ inventory_hostname }}"
+    
+    - name: Wait for Wazuh agents to connect
+      uri:
+        url: "https://localhost:55000/agents"
+        method: GET
+        user: "{{ wazuh_api_user }}"
+        password: "{{ wazuh_api_password }}"
+        validate_certs: no
+        status_code: 200
+      register: agent_list
+      retries: 30
+      delay: 10
+      until: agent_list.json.data.affected_items | length > 0
+    
+    - name: Display agent registration status
+      debug:
+        msg: "Registered agents: {{ agent_list.json.data.affected_items | length }}"
+    
+    - name: Generate agent registration report
+      set_fact:
+        wazuh_registration_report:
+          hostname: "{{ inventory_hostname }}"
+          registered_agents: "{{ agent_list.json.data.affected_items | length }}"
+          agent_details: "{{ agent_list.json.data.affected_items }}"
+          timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Save agent registration report
+      copy:
+        content: "{{ wazuh_registration_report | to_nice_json }}"
+        dest: "reports/wazuh_registration_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
+      delegate_to: localhost
+
+- name: Wazuh Deployment Summary
+  hosts: localhost
+  gather_facts: no
+  vars:
+    reports_dir: "reports"
+  
+  tasks:
+    - name: Create reports directory
+      file:
+        path: "{{ reports_dir }}"
+        state: directory
+        mode: '0755'
+    
+    - name: Collect Wazuh server reports
+      set_fact:
+        wazuh_server_reports: "{{ wazuh_server_reports | default([]) + [lookup('file', item) | from_json] }}"
+      loop: "{{ query('fileglob', reports_dir + '/wazuh_server_*.json') }}"
+      ignore_errors: yes
+    
+    - name: Collect Wazuh agent reports
+      set_fact:
+        wazuh_agent_reports: "{{ wazuh_agent_reports | default([]) + [lookup('file', item) | from_json] }}"
+      loop: "{{ query('fileglob', reports_dir + '/wazuh_agent_*.json') }}"
+      ignore_errors: yes
+    
+    - name: Collect Wazuh registration reports
+      set_fact:
+        wazuh_registration_reports: "{{ wazuh_registration_reports | default([]) + [lookup('file', item) | from_json] }}"
+      loop: "{{ query('fileglob', reports_dir + '/wazuh_registration_*.json') }}"
+      ignore_errors: yes
+    
+    - name: Generate Wazuh deployment summary
+      set_fact:
+        wazuh_deployment_summary:
+          timestamp: "{{ ansible_date_time.epoch }}"
+          servers:
+            total: "{{ groups['wazuh_servers'] | length }}"
+            deployed: "{{ wazuh_server_reports | length }}"
+            successful: "{{ wazuh_server_reports | selectattr('wazuh_manager', 'equalto', 'RUNNING') | list | length }}"
+          agents:
+            total: "{{ groups['wazuh_agents'] | length - groups['wazuh_servers'] | length }}"
+            deployed: "{{ wazuh_agent_reports | length }}"
+            successful: "{{ wazuh_agent_reports | selectattr('service_status', 'equalto', 'running') | list | length }}"
+          registered_agents: "{{ wazuh_registration_reports | sum(attribute='registered_agents') | default(0) }}"
+          average_deployment_time: >-
+            {{ ((wazuh_server_reports | map(attribute='deployment_time') | list | sum + 
+                wazuh_agent_reports | map(attribute='deployment_time') | list | sum) / 
+               (wazuh_server_reports | length + wazuh_agent_reports | length)) | round(2) }}
+    
+    - name: Save Wazuh deployment summary
+      copy:
+        content: "{{ wazuh_deployment_summary | to_nice_json }}"
+        dest: "{{ reports_dir }}/wazuh_deployment_summary_{{ ansible_date_time.epoch }}.json"
+    
+    - name: Display Wazuh deployment summary
+      debug:
+        msg:
+          - "Wazuh deployment phase completed"
+          - "Servers:"
+          - "  Total: {{ wazuh_deployment_summary.servers.total }}"
+          - "  Deployed: {{ wazuh_deployment_summary.servers.deployed }}"
+          - "  Successful: {{ wazuh_deployment_summary.servers.successful }}"
+          - "Agents:"
+          - "  Total: {{ wazuh_deployment_summary.agents.total }}"
+          - "  Deployed: {{ wazuh_deployment_summary.agents.deployed }}"
+          - "  Successful: {{ wazuh_deployment_summary.agents.successful }}"
+          - "  Registered: {{ wazuh_deployment_summary.registered_agents }}"
+          - "Average deployment time: {{ wazuh_deployment_summary.average_deployment_time }} seconds"
+    
+    - name: Validate Wazuh deployment
+      assert:
+        that:
+          - wazuh_deployment_summary.servers.successful > 0
+        fail_msg: "No Wazuh servers were successfully deployed"
+        success_msg: "Wazuh deployment completed successfully"

@@ -1,0 +1,499 @@
+---
+# GLPI Deployment Playbook
+# Deploys GLPI server and agents
+
+- name: GLPI Server Deployment
+  hosts: glpi_servers
+  become: yes
+  vars:
+    glpi_version: "10.0.0"
+    glpi_path: "/var/www/glpi"
+    glpi_url: "https://{{ inventory_hostname }}"
+    glpi_db_name: "glpi"
+    glpi_db_user: "glpi"
+    glpi_db_password: "{{ vault_glpi_db_password }}"
+    glpi_admin_password: "{{ vault_glpi_admin_password }}"
+    mysql_root_password: "{{ vault_mysql_root_password }}"
+    deployment_timeout: 1800
+  
+  tasks:
+    - name: Start GLPI server deployment
+      debug:
+        msg: "Starting GLPI server deployment on {{ inventory_hostname }}"
+    
+    - name: Create deployment timestamp
+      set_fact:
+        glpi_deployment_timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Update system packages
+      package:
+        update_cache: yes
+        upgrade: dist
+      when: ansible_os_family == "Debian"
+      register: system_update
+    
+    - name: Update system packages (RedHat)
+      package:
+        update_cache: yes
+        upgrade: yes
+      when: ansible_os_family == "RedHat"
+      register: system_update
+    
+    - name: Install required packages
+      package:
+        name:
+          - apache2
+          - php
+          - php-mysql
+          - php-gd
+          - php-intl
+          - php-ldap
+          - php-apcu
+          - php-xmlrpc
+          - php-cas
+          - php-imap
+          - php-zip
+          - php-bz2
+          - php-cli
+          - php-curl
+          - mysql-server
+          - wget
+          - unzip
+          - curl
+          - git
+        state: present
+      when: ansible_os_family == "Debian"
+      register: packages_install
+    
+    - name: Install required packages (RedHat)
+      package:
+        name:
+          - httpd
+          - php
+          - php-mysqlnd
+          - php-gd
+          - php-intl
+          - php-ldap
+          - php-pecl-apcu
+          - php-xmlrpc
+          - php-cas
+          - php-imap
+          - php-zip
+          - php-bzip2
+          - php-cli
+          - php-curl
+          - mariadb-server
+          - wget
+          - unzip
+          - curl
+          - git
+        state: present
+      when: ansible_os_family == "RedHat"
+      register: packages_install
+    
+    - name: Configure Apache
+      template:
+        src: ../templates/glpi-apache.conf.j2
+        dest: "{{ '/etc/apache2/sites-available/glpi.conf' if ansible_os_family == 'Debian' else '/etc/httpd/conf.d/glpi.conf' }}"
+        owner: root
+        group: root
+        mode: '0644'
+      notify: restart apache
+      register: apache_config
+    
+    - name: Enable Apache modules
+      apache2_module:
+        name: "{{ item }}"
+        state: present
+      loop:
+        - rewrite
+        - headers
+        - ssl
+        - deflate
+      when: ansible_os_family == "Debian"
+      register: apache_modules
+    
+    - name: Start and enable Apache
+      service:
+        name: "{{ 'apache2' if ansible_os_family == 'Debian' else 'httpd' }}"
+        state: started
+        enabled: yes
+      register: apache_service
+    
+    - name: Secure MySQL installation
+      block:
+        - name: Start MySQL service
+          service:
+            name: "{{ 'mysql' if ansible_os_family == 'Debian' else 'mariadb' }}"
+            state: started
+            enabled: yes
+        
+        - name: Set MySQL root password
+          mysql_user:
+            name: root
+            password: "{{ mysql_root_password }}"
+            login_unix_socket: "{{ '/var/run/mysqld/mysqld.sock' if ansible_os_family == 'Debian' else '/var/lib/mysql/mysql.sock' }}"
+            state: present
+        
+        - name: Remove anonymous MySQL users
+          mysql_user:
+            name: ""
+            host_all: yes
+            state: absent
+            login_user: root
+            login_password: "{{ mysql_root_password }}"
+        
+        - name: Remove MySQL test database
+          mysql_db:
+            name: test
+            state: absent
+            login_user: root
+            login_password: "{{ mysql_root_password }}"
+        
+        - name: Create GLPI database
+          mysql_db:
+            name: "{{ glpi_db_name }}"
+            state: present
+            login_user: root
+            login_password: "{{ mysql_root_password }}"
+        
+        - name: Create GLPI database user
+          mysql_user:
+            name: "{{ glpi_db_user }}"
+            password: "{{ glpi_db_password }}"
+            priv: "{{ glpi_db_name }}.*:ALL"
+            state: present
+            login_user: root
+            login_password: "{{ mysql_root_password }}"
+      register: mysql_setup
+    
+    - name: Download GLPI
+      get_url:
+        url: "https://github.com/glpi-project/glpi/releases/download/{{ glpi_version }}/glpi-{{ glpi_version }}.tgz"
+        dest: "/tmp/glpi-{{ glpi_version }}.tgz"
+        mode: '0644'
+        timeout: 300
+      register: glpi_download
+    
+    - name: Extract GLPI
+      unarchive:
+        src: "/tmp/glpi-{{ glpi_version }}.tgz"
+        dest: "/var/www/"
+        remote_src: yes
+        owner: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        group: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+      register: glpi_extract
+    
+    - name: Set GLPI permissions
+      file:
+        path: "{{ glpi_path }}"
+        owner: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        group: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        recurse: yes
+        mode: '0755'
+      register: glpi_permissions
+    
+    - name: Create GLPI config directory
+      file:
+        path: "{{ glpi_path }}/config"
+        state: directory
+        owner: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        group: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        mode: '0755'
+      register: glpi_config_dir
+    
+    - name: Install Composer
+      shell: |
+        cd {{ glpi_path }}
+        curl -sS https://getcomposer.org/installer | php
+        php composer.phar install --no-dev --optimize-autoloader
+      args:
+        creates: "{{ glpi_path }}/vendor/autoload.php"
+      become_user: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+      register: composer_install
+    
+    - name: Create GLPI database configuration
+      template:
+        src: ../templates/glpi-config.php.j2
+        dest: "{{ glpi_path }}/config/config_db.php"
+        owner: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        group: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+        mode: '0644'
+      register: glpi_db_config
+    
+    - name: Enable GLPI site
+      command: "{{ 'a2ensite glpi' if ansible_os_family == 'Debian' else 'echo ' }}"
+      notify: restart apache
+      register: glpi_site_enable
+    
+    - name: Disable default Apache site
+      command: "{{ 'a2dissite 000-default' if ansible_os_family == 'Debian' else 'echo ' }}"
+      notify: restart apache
+      register: default_site_disable
+    
+    - name: Run GLPI database installation
+      shell: |
+        cd {{ glpi_path }}
+        php bin/console glpi:database:install \
+          --db-host=localhost \
+          --db-name={{ glpi_db_name }} \
+          --db-user={{ glpi_db_user }} \
+          --db-password={{ glpi_db_password }} \
+          --default-language=en_US \
+          --force
+      args:
+        creates: "{{ glpi_path }}/config/config_db.php"
+      register: glpi_db_install
+    
+    - name: Create initial admin user
+      shell: |
+        cd {{ glpi_path }}
+        php bin/console glpi:user:reset-password \
+          --username=glpi \
+          --password={{ glpi_admin_password }}
+      register: glpi_admin_user
+    
+    - name: Configure GLPI cron jobs
+      cron:
+        name: "GLPI tasks"
+        job: "cd {{ glpi_path }} && php bin/console glpi:task:runall > /dev/null 2>&1"
+        minute: "*/5"
+        user: "{{ 'www-data' if ansible_os_family == 'Debian' else 'apache' }}"
+      register: glpi_cron
+    
+    - name: Configure firewall
+      block:
+        - name: Allow HTTP and HTTPS ports (UFW)
+          ufw:
+            rule: allow
+            port: "{{ item }}"
+            proto: tcp
+          loop:
+            - "80"
+            - "443"
+          when: ansible_os_family == "Debian"
+        
+        - name: Allow HTTP and HTTPS ports (firewalld)
+          firewalld:
+            port: "{{ item }}/tcp"
+            permanent: yes
+            state: enabled
+            immediate: yes
+          loop:
+            - "80"
+            - "443"
+          when: ansible_os_family == "RedHat"
+      register: firewall_config
+    
+    - name: Test GLPI web interface
+      uri:
+        url: "{{ glpi_url }}"
+        method: GET
+        status_code: 200
+        validate_certs: no
+      register: glpi_web_test
+      retries: 5
+      delay: 10
+    
+    - name: Test GLPI database connection
+      mysql_db:
+        name: "{{ glpi_db_name }}"
+        state: present
+        login_user: "{{ glpi_db_user }}"
+        login_password: "{{ glpi_db_password }}"
+      register: glpi_db_test
+    
+    - name: Generate GLPI server deployment report
+      set_fact:
+        glpi_server_report:
+          hostname: "{{ inventory_hostname }}"
+          deployment_time: "{{ ansible_date_time.epoch | int - glpi_deployment_timestamp | int }}"
+          glpi_version: "{{ glpi_version }}"
+          web_interface: "{{ 'UP' if glpi_web_test.status == 200 else 'DOWN' }}"
+          database: "{{ 'OK' if glpi_db_test is succeeded else 'FAILED' }}"
+          url: "{{ glpi_url }}"
+          admin_user: "glpi"
+          timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Save GLPI server deployment report
+      copy:
+        content: "{{ glpi_server_report | to_nice_json }}"
+        dest: "reports/glpi_server_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
+      delegate_to: localhost
+    
+    - name: Display GLPI server deployment summary
+      debug:
+        msg:
+          - "GLPI server deployment completed on {{ inventory_hostname }}"
+          - "Deployment time: {{ glpi_server_report.deployment_time }} seconds"
+          - "GLPI version: {{ glpi_server_report.glpi_version }}"
+          - "Web interface: {{ glpi_server_report.web_interface }}"
+          - "Database: {{ glpi_server_report.database }}"
+          - "URL: {{ glpi_server_report.url }}"
+          - "Admin user: {{ glpi_server_report.admin_user }}"
+          - "Change default password immediately!"
+
+  handlers:
+    - name: restart apache
+      service:
+        name: "{{ 'apache2' if ansible_os_family == 'Debian' else 'httpd' }}"
+        state: restarted
+
+- name: GLPI Agent Deployment
+  hosts: glpi_agents:!glpi_servers
+  vars:
+    glpi_agent_version: "1.5.2"
+    glpi_server_url: "https://{{ groups['glpi_servers'][0] }}"
+    glpi_agent_tag: "{{ inventory_hostname }}"
+    agent_deployment_timeout: 600
+  
+  tasks:
+    - name: Start GLPI agent deployment
+      debug:
+        msg: "Starting GLPI agent deployment on {{ inventory_hostname }}"
+    
+    - name: Create agent deployment timestamp
+      set_fact:
+        glpi_agent_deployment_timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Deploy GLPI agent on Windows
+      include_tasks: ../tasks/deploy_glpi_agent_windows.yml
+      when: ansible_os_family == "Windows"
+      vars:
+        agent_server_url: "{{ glpi_server_url }}"
+        agent_tag: "{{ glpi_agent_tag }}"
+    
+    - name: Deploy GLPI agent on Linux
+      include_tasks: ../tasks/deploy_glpi_agent_linux.yml
+      when: ansible_os_family in ["Debian", "RedHat"]
+      vars:
+        agent_server_url: "{{ glpi_server_url }}"
+        agent_tag: "{{ glpi_agent_tag }}"
+    
+    - name: Test GLPI agent service
+      block:
+        - name: Check GLPI agent service (Linux)
+          service:
+            name: glpi-agent
+          register: agent_service
+          when: ansible_os_family in ["Debian", "RedHat"]
+        
+        - name: Check GLPI agent service (Windows)
+          win_service_info:
+            name: glpi-agent
+          register: agent_service
+          when: ansible_os_family == "Windows"
+        
+        - name: Force agent inventory
+          command: glpi-agent --task inventory
+          when: ansible_os_family in ["Debian", "RedHat"]
+          register: agent_inventory
+        
+        - name: Force agent inventory (Windows)
+          win_shell: "& 'C:\\Program Files\\GLPI-Agent\\glpi-agent.bat' --task inventory"
+          when: ansible_os_family == "Windows"
+          register: agent_inventory
+      rescue:
+        - name: Handle agent test failure
+          set_fact:
+            agent_service:
+              state: "stopped"
+          debug:
+            msg: "GLPI agent test failed on {{ inventory_hostname }}"
+    
+    - name: Generate GLPI agent deployment report
+      set_fact:
+        glpi_agent_report:
+          hostname: "{{ inventory_hostname }}"
+          deployment_time: "{{ ansible_date_time.epoch | int - glpi_agent_deployment_timestamp | int }}"
+          agent_version: "{{ glpi_agent_version }}"
+          server_url: "{{ glpi_server_url }}"
+          agent_tag: "{{ glpi_agent_tag }}"
+          service_status: "{{ agent_service.state | default('unknown') }}"
+          inventory_test: "{{ 'PASS' if agent_inventory.rc == 0 else 'FAIL' }}"
+          timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Save GLPI agent deployment report
+      copy:
+        content: "{{ glpi_agent_report | to_nice_json }}"
+        dest: "reports/glpi_agent_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
+      delegate_to: localhost
+    
+    - name: Display GLPI agent deployment summary
+      debug:
+        msg:
+          - "GLPI agent deployment completed on {{ inventory_hostname }}"
+          - "Deployment time: {{ glpi_agent_report.deployment_time }} seconds"
+          - "Agent version: {{ glpi_agent_report.agent_version }}"
+          - "Server URL: {{ glpi_agent_report.server_url }}"
+          - "Agent tag: {{ glpi_agent_report.agent_tag }}"
+          - "Service status: {{ glpi_agent_report.service_status }}"
+          - "Inventory test: {{ glpi_agent_report.inventory_test }}"
+
+- name: GLPI Deployment Summary
+  hosts: localhost
+  gather_facts: no
+  vars:
+    reports_dir: "reports"
+  
+  tasks:
+    - name: Create reports directory
+      file:
+        path: "{{ reports_dir }}"
+        state: directory
+        mode: '0755'
+    
+    - name: Collect GLPI server reports
+      set_fact:
+        glpi_server_reports: "{{ glpi_server_reports | default([]) + [lookup('file', item) | from_json] }}"
+      loop: "{{ query('fileglob', reports_dir + '/glpi_server_*.json') }}"
+      ignore_errors: yes
+    
+    - name: Collect GLPI agent reports
+      set_fact:
+        glpi_agent_reports: "{{ glpi_agent_reports | default([]) + [lookup('file', item) | from_json] }}"
+      loop: "{{ query('fileglob', reports_dir + '/glpi_agent_*.json') }}"
+      ignore_errors: yes
+    
+    - name: Generate GLPI deployment summary
+      set_fact:
+        glpi_deployment_summary:
+          timestamp: "{{ ansible_date_time.epoch }}"
+          servers:
+            total: "{{ groups['glpi_servers'] | length }}"
+            deployed: "{{ glpi_server_reports | length }}"
+            successful: "{{ glpi_server_reports | selectattr('database', 'equalto', 'OK') | list | length }}"
+          agents:
+            total: "{{ groups['glpi_agents'] | length - groups['glpi_servers'] | length }}"
+            deployed: "{{ glpi_agent_reports | length }}"
+            successful: "{{ glpi_agent_reports | selectattr('service_status', 'equalto', 'running') | list | length }}"
+          average_deployment_time: >-
+            {{ ((glpi_server_reports | map(attribute='deployment_time') | list | sum + 
+                glpi_agent_reports | map(attribute='deployment_time') | list | sum) / 
+               (glpi_server_reports | length + glpi_agent_reports | length)) | round(2) }}
+    
+    - name: Save GLPI deployment summary
+      copy:
+        content: "{{ glpi_deployment_summary | to_nice_json }}"
+        dest: "{{ reports_dir }}/glpi_deployment_summary_{{ ansible_date_time.epoch }}.json"
+    
+    - name: Display GLPI deployment summary
+      debug:
+        msg:
+          - "GLPI deployment phase completed"
+          - "Servers:"
+          - "  Total: {{ glpi_deployment_summary.servers.total }}"
+          - "  Deployed: {{ glpi_deployment_summary.servers.deployed }}"
+          - "  Successful: {{ glpi_deployment_summary.servers.successful }}"
+          - "Agents:"
+          - "  Total: {{ glpi_deployment_summary.agents.total }}"
+          - "  Deployed: {{ glpi_deployment_summary.agents.deployed }}"
+          - "  Successful: {{ glpi_deployment_summary.agents.successful }}"
+          - "Average deployment time: {{ glpi_deployment_summary.average_deployment_time }} seconds"
+    
+    - name: Validate GLPI deployment
+      assert:
+        that:
+          - glpi_deployment_summary.servers.successful > 0
+        fail_msg: "No GLPI servers were successfully deployed"
+        success_msg: "GLPI deployment completed successfully"

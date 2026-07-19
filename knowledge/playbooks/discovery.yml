@@ -1,0 +1,138 @@
+---
+# Network Discovery Playbook
+# Automatically discovers and catalogs systems on the network
+
+- name: Network Discovery Phase
+  hosts: localhost
+  gather_facts: no
+  vars:
+    network_ranges:
+      - "192.168.1.0/24"
+      - "10.0.0.0/24"
+    discovery_timeout: 300
+    output_file: "inventory/discovered_hosts.json"
+    max_workers: 50
+    ports_to_check:
+      ssh: 22
+      winrm: 5986
+      web: 80
+      ssl: 443
+  
+  tasks:
+    - name: Start discovery phase
+      debug:
+        msg: "Starting Phase 1: Network Discovery"
+    
+    - name: Create discovery timestamp
+      set_fact:
+        discovery_timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Ensure inventory directory exists
+      file:
+        path: "{{ inventory_dir | default('inventory') }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+    
+    - name: Create discovery results directory
+      file:
+        path: "discovery_results"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+    
+    - name: Run network discovery for each range
+      include_tasks: ../tasks/discover_network_range.yml
+      loop: "{{ network_ranges }}"
+      loop_control:
+        loop_var: network_range
+    
+    - name: Consolidate discovery results
+      set_fact:
+        all_discovered_hosts: "{{ discovered_hosts | default([]) + network_range_results | default([]) }}"
+    
+    - name: Save discovery results to file
+      copy:
+        content: "{{ all_discovered_hosts | to_nice_json }}"
+        dest: "{{ output_file }}"
+      delegate_to: localhost
+    
+    - name: Update dynamic inventory
+      copy:
+        content: "{{ all_discovered_hosts | to_nice_json }}"
+        dest: "{{ inventory_dir | default('inventory') }}/dynamic_inventory.json"
+      delegate_to: localhost
+    
+    - name: Generate discovery summary
+      set_fact:
+        discovery_summary:
+          timestamp: "{{ discovery_timestamp }}"
+          total_hosts: "{{ all_discovered_hosts | length }}"
+          network_ranges: "{{ network_ranges }}"
+          windows_hosts: "{{ all_discovered_hosts | selectattr('groups', 'contains', 'windows') | list | length }}"
+          linux_hosts: "{{ all_discovered_hosts | selectattr('groups', 'contains', 'linux') | list | length }}"
+          web_servers: "{{ all_discovered_hosts | selectattr('groups', 'contains', 'web') | list | length }}"
+    
+    - name: Save discovery summary
+      copy:
+        content: "{{ discovery_summary | to_nice_json }}"
+        dest: "discovery_results/discovery_summary_{{ discovery_timestamp }}.json"
+      delegate_to: localhost
+    
+    - name: Display discovery summary
+      debug:
+        msg:
+          - "Discovery completed in {{ ansible_date_time.epoch | int - discovery_timestamp | int }} seconds"
+          - "Total hosts discovered: {{ discovery_summary.total_hosts }}"
+          - "Windows hosts: {{ discovery_summary.windows_hosts }}"
+          - "Linux hosts: {{ discovery_summary.linux_hosts }}"
+          - "Web servers: {{ discovery_summary.web_servers }}"
+          - "Results saved to: {{ output_file }}"
+    
+    - name: Validate discovery results
+      assert:
+        that:
+          - all_discovered_hosts | length > 0
+          - output_file is file
+        fail_msg: "Network discovery failed or found no hosts"
+        success_msg: "Network discovery completed successfully"
+    
+    - name: Create host groups for discovered systems
+      set_fact:
+        discovered_groups: {}
+      delegate_to: localhost
+    
+    - name: Group discovered hosts by category
+      set_fact:
+        discovered_groups: "{{ discovered_groups | combine({ item: all_discovered_hosts | selectattr('groups', 'contains', item) | map(attribute='hostname') | list }) }}"
+      loop:
+        - windows
+        - linux
+        - web
+        - glpi
+        - wazuh
+      delegate_to: localhost
+    
+    - name: Save host groups
+      copy:
+        content: "{{ discovered_groups | to_nice_json }}"
+        dest: "discovery_results/host_groups_{{ discovery_timestamp }}.json"
+      delegate_to: localhost
+    
+    - name: Generate inventory file from discovered hosts
+      template:
+        src: ../templates/discovered_inventory.j2
+        dest: "{{ inventory_dir | default('inventory') }}/discovered_hosts.ini"
+      delegate_to: localhost
+      vars:
+        groups: discovered_groups
+    
+    - name: Set permissions on inventory files
+      file:
+        path: "{{ item }}"
+        mode: '0644'
+      loop:
+        - "{{ output_file }}"
+        - "{{ inventory_dir | default('inventory') }}/dynamic_inventory.json"
+        - "{{ inventory_dir | default('inventory') }}/discovered_hosts.ini"
+      delegate_to: localhost

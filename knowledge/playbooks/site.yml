@@ -1,0 +1,46 @@
+---
+# Ansible Automation Lab - Master Orchestration Playbook
+# This playbook orchestrates the complete deployment pipeline
+
+- name: Phase 1 - Network Discovery
+  import_playbook: discovery.yml
+  tags: ['discovery', 'phase1']
+  vars:
+    enable_discovery: "{{ discovery_enabled | default(true) }}"
+
+- name: Phase 2 - Infrastructure Setup
+  import_playbook: winrm_setup.yml
+  tags: ['setup', 'phase2']
+  vars:
+    enable_winrm_setup: "{{ winrm_setup_enabled | default(true) }}"
+  when: groups['windows'] is defined
+
+- name: Phase 3 - Connectivity Validation
+  import_playbook: connectivity_test.yml
+  tags: ['validation', 'phase3']
+  vars:
+    enable_connectivity_test: "{{ connectivity_test_enabled | default(true) }}"
+
+- name: Phase 4 - GLPI Deployment
+  import_playbook: glpi.yml
+  tags: ['glpi', 'deployment', 'phase4']
+  vars:
+    enable_glpi: "{{ glpi_deployment_enabled | default(true) }}"
+
+- name: Phase 5 - Wazuh Deployment
+  import_playbook: wazuh.yml
+  tags: ['wazuh', 'deployment', 'phase5']
+  vars:
+    enable_wazuh: "{{ wazuh_deployment_enabled | default(true) }}"
+
+- name: Phase 6 - Final Validation
+  import_playbook: validation.yml
+  tags: ['validation', 'phase6', 'always']
+  vars:
+    enable_final_validation: "{{ final_validation_enabled | default(true) }}"
+
+- name: Phase 7 - Documentation Generation
+  import_playbook: documentation.yml
+  tags: ['documentation', 'phase7']
+  vars:
+    enable_documentation: "{{ documentation_enabled | default(true) }}"

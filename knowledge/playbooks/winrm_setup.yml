@@ -1,0 +1,239 @@
+---
+# WinRM Setup Playbook
+# Configures Windows Remote Management on Windows hosts
+
+- name: Windows Remote Management Setup
+  hosts: windows
+  gather_facts: no
+  vars:
+    winrm_setup_timeout: 600
+    certificate_validity_days: 365
+    winrm_port: 5986
+    trusted_hosts: "*"
+    skip_firewall: false
+  
+  tasks:
+    - name: Start WinRM setup phase
+      debug:
+        msg: "Starting Phase 2: WinRM Setup on {{ inventory_hostname }}"
+    
+    - name: Create setup timestamp
+      set_fact:
+        setup_timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Verify Windows hosts are reachable (initial check)
+      wait_for:
+        port: 5985
+        host: "{{ inventory_hostname }}"
+        timeout: 60
+      delegate_to: localhost
+      ignore_errors: yes
+      register: initial_reachability
+    
+    - name: Display initial reachability status
+      debug:
+        msg: "Initial reachability check for {{ inventory_hostname }}: {{ 'REACHABLE' if initial_reachability.failed is defined and not initial_reachability.failed else 'NOT REACHABLE' }}"
+    
+    - name: Configure WinRM on Windows hosts
+      block:
+        - name: Enable WinRM service
+          win_shell: |
+            Enable-PSRemoting -Force
+            Write-Output "WinRM service enabled"
+          register: winrm_enable_result
+          retries: 3
+          delay: 10
+          until: winrm_enable_result is succeeded
+        
+        - name: Configure WinRM settings
+          win_shell: |
+            Set-Item WSMan:\localhost\Client\TrustedHosts "{{ trusted_hosts }}" -Force
+            Set-Item WSMan:\localhost\Service\AllowUnencrypted $false -Force
+            Set-Item WSMan:\localhost\Service\Auth\Basic $true -Force
+            Set-Item WSMan:\localhost\Service\Auth\Kerberos $true -Force
+            Set-Item WSMan:\localhost\Service\Auth\Negotiate $true -Force
+            Set-Item WSMan:\localhost\Service\MaxTimeoutms 60000 -Force
+            Write-Output "WinRM settings configured"
+          register: winrm_config_result
+        
+        - name: Create self-signed certificate
+          win_shell: |
+            $cert = New-SelfSignedCertificate -DnsName {{ ansible_hostname }}, "{{ ansible_hostname }}.{{ ansible_domain | default('localdomain') }}" -CertStoreLocation Cert:\LocalMachine\My -KeyUsage KeyEncipherment,DigitalSignature -TextExtension @("2.5.29.17={text}DNS={{ ansible_hostname }}&DNS={{ ansible_hostname }}.{{ ansible_domain | default('localdomain') }}")
+            Write-Output $cert.Thumbprint
+          register: cert_thumbprint
+        
+        - name: Create HTTPS listener
+          win_shell: |
+            New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbprint {{ cert_thumbprint.stdout_lines[0] }} -Force
+            Write-Output "HTTPS listener created"
+          register: listener_result
+        
+        - name: Configure firewall for WinRM HTTPS
+          win_firewall_rule:
+            name: "Windows Remote Management (HTTPS-In)"
+            localport: "{{ winrm_port }}"
+            action: allow
+            direction: in
+            protocol: tcp
+            state: present
+          register: firewall_result
+          when: not skip_firewall
+        
+        - name: Restart WinRM service
+          win_service:
+            name: WinRM
+            state: restarted
+          register: winrm_restart_result
+        
+        - name: Wait for WinRM service to be ready
+          win_shell: |
+            Start-Sleep -Seconds 10
+            Test-WSMan -ComputerName localhost -Port {{ winrm_port }} -UseSSL
+          register: winrm_test_result
+          retries: 5
+          delay: 10
+          until: winrm_test_result is succeeded
+      
+      rescue:
+        - name: Handle WinRM setup failure
+          debug:
+            msg: "WinRM setup failed on {{ inventory_hostname }}, attempting basic configuration"
+        
+        - name: Attempt basic WinRM configuration
+          win_shell: |
+            Enable-PSRemoting -SkipNetworkProfileCheck -Force
+            Set-Item WSMan:\localhost\Client\TrustedHosts "*" -Force
+            Write-Output "Basic WinRM configuration completed"
+          register: basic_config_result
+    
+    - name: Test WinRM connectivity from control node
+      win_ping:
+        data: "winrm-connectivity-test-{{ inventory_hostname }}"
+      register: winrm_connectivity_test
+      retries: 3
+      delay: 10
+      until: winrm_connectivity_test is succeeded
+    
+    - name: Gather system facts
+      setup:
+        gather_subset:
+          - network
+          - hardware
+          - virtual
+      register: facts_gathering
+    
+    - name: Test PowerShell execution
+      win_shell: |
+        Get-Process | Select-Object -First 5 | ConvertTo-Json
+      register: powershell_test
+    
+    - name: Test file system access
+      win_shell: |
+        $testPath = "C:\temp\ansible-test"
+        if (!(Test-Path $testPath)) { New-Item -ItemType Directory -Path $testPath -Force }
+        "Test file content" | Out-File -FilePath "$testPath\test.txt" -Encoding UTF8
+        Test-Path "$testPath\test.txt"
+      register: filesystem_test
+    
+    - name: Cleanup test files
+      win_shell: |
+        Remove-Item -Path "C:\temp\ansible-test" -Recurse -Force -ErrorAction SilentlyContinue
+      when: filesystem_test.changed
+    
+    - name: Verify WinRM configuration
+      assert:
+        that:
+          - winrm_connectivity_test is succeeded
+          - facts_gathering.ansible_facts is defined
+          - powershell_test.rc == 0
+        fail_msg: "WinRM configuration failed on {{ inventory_hostname }}"
+        success_msg: "WinRM configuration successful on {{ inventory_hostname }}"
+    
+    - name: Update inventory with WinRM configuration
+      add_host:
+        name: "{{ inventory_hostname }}"
+        groups: windows_configured
+        ansible_connection: winrm
+        ansible_winrm_transport: ntelm
+        ansible_winrm_server_cert_validation: ignore
+        ansible_port: "{{ winrm_port }}"
+        ansible_user: "{{ ansible_user | default('DOMAIN\\ansible') }}"
+        ansible_become_user: "{{ ansible_become_user | default('DOMAIN\\ansible') }}"
+        ansible_become_method: runas
+    
+    - name: Generate WinRM setup report
+      set_fact:
+        winrm_setup_report:
+          hostname: "{{ inventory_hostname }}"
+          setup_time: "{{ ansible_date_time.epoch | int - setup_timestamp | int }}"
+          connectivity: "{{ 'PASS' if winrm_connectivity_test is succeeded else 'FAIL' }}"
+          powershell: "{{ 'PASS' if powershell_test.rc == 0 else 'FAIL' }}"
+          filesystem: "{{ 'PASS' if filesystem_test.rc == 0 else 'FAIL' }}"
+          certificate_thumbprint: "{{ cert_thumbprint.stdout_lines[0] | default('N/A') }}"
+          winrm_port: "{{ winrm_port }}"
+    
+    - name: Save WinRM setup report
+      copy:
+        content: "{{ winrm_setup_report | to_nice_json }}"
+        dest: "reports/winrm_setup_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
+      delegate_to: localhost
+    
+    - name: Display WinRM setup summary
+      debug:
+        msg:
+          - "WinRM setup completed for {{ inventory_hostname }}"
+          - "Setup time: {{ winrm_setup_report.setup_time }} seconds"
+          - "Connectivity: {{ winrm_setup_report.connectivity }}"
+          - "PowerShell: {{ winrm_setup_report.powershell }}"
+          - "File System: {{ winrm_setup_report.filesystem }}"
+          - "Certificate: {{ winrm_setup_report.certificate_thumbprint }}"
+
+- name: WinRM Setup Summary
+  hosts: localhost
+  gather_facts: no
+  vars:
+    setup_reports_dir: "reports"
+  
+  tasks:
+    - name: Create reports directory
+      file:
+        path: "{{ setup_reports_dir }}"
+        state: directory
+        mode: '0755'
+    
+    - name: Collect WinRM setup reports
+      set_fact:
+        all_winrm_reports: "{{ all_winrm_reports | default([]) + [lookup('file', item) | from_json] }}"
+      loop: "{{ query('fileglob', setup_reports_dir + '/winrm_setup_*.json') }}"
+      ignore_errors: yes
+    
+    - name: Generate WinRM setup summary
+      set_fact:
+        winrm_summary:
+          timestamp: "{{ ansible_date_time.epoch }}"
+          total_hosts: "{{ groups['windows'] | length }}"
+          configured_hosts: "{{ all_winrm_reports | length }}"
+          successful_setups: "{{ all_winrm_reports | selectattr('connectivity', 'equalto', 'PASS') | list | length }}"
+          failed_setups: "{{ all_winrm_reports | selectattr('connectivity', 'equalto', 'FAIL') | list | length }}"
+          reports: "{{ all_winrm_reports }}"
+    
+    - name: Save WinRM setup summary
+      copy:
+        content: "{{ winrm_summary | to_nice_json }}"
+        dest: "{{ setup_reports_dir }}/winrm_setup_summary_{{ ansible_date_time.epoch }}.json"
+    
+    - name: Display WinRM setup summary
+      debug:
+        msg:
+          - "WinRM setup phase completed"
+          - "Total Windows hosts: {{ winrm_summary.total_hosts }}"
+          - "Successfully configured: {{ winrm_summary.successful_setups }}"
+          - "Failed configurations: {{ winrm_summary.failed_setups }}"
+          - "Success rate: {{ (winrm_summary.successful_setups | int / winrm_summary.total_hosts | int * 100) | round(1) }}%"
+    
+    - name: Validate WinRM setup completion
+      assert:
+        that:
+          - winrm_summary.successful_setups > 0
+        fail_msg: "No Windows hosts were successfully configured with WinRM"
+        success_msg: "WinRM setup completed successfully"

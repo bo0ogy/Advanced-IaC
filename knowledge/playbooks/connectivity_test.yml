@@ -1,0 +1,323 @@
+---
+# Connectivity Test Playbook
+# Tests connectivity and basic functionality on all hosts
+
+- name: Connectivity Validation Phase
+  hosts: all
+  gather_facts: no
+  vars:
+    connectivity_timeout: 30
+    test_parallelism: 10
+    ping_data: "connectivity-test-{{ inventory_hostname }}"
+  
+  tasks:
+    - name: Start connectivity validation phase
+      debug:
+        msg: "Starting Phase 3: Connectivity Validation on {{ inventory_hostname }}"
+    
+    - name: Create validation timestamp
+      set_fact:
+        validation_timestamp: "{{ ansible_date_time.epoch }}"
+    
+    - name: Test basic connectivity
+      ping:
+        data: "{{ ping_data }}"
+      timeout: "{{ connectivity_timeout }}"
+      register: basic_connectivity
+      ignore_errors: yes
+    
+    - name: Display basic connectivity result
+      debug:
+        msg: "Basic connectivity test for {{ inventory_hostname }}: {{ 'PASS' if basic_connectivity.ping == 'pong' else 'FAIL' }}"
+    
+    - name: Gather system facts
+      block:
+        - setup:
+            gather_subset:
+              - network
+              - hardware
+              - virtual
+            timeout: "{{ connectivity_timeout }}"
+          register: facts_gathering
+        
+        - name: Display system information
+          debug:
+            msg:
+              - "Host: {{ inventory_hostname }}"
+              - "OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+              - "Architecture: {{ ansible_architecture }}"
+              - "Memory: {{ ansible_memtotal_mb }}MB"
+              - "IP: {{ ansible_default_ipv4.address | default('N/A') }}"
+      when: basic_connectivity is succeeded
+      rescue:
+        - name: Handle facts gathering failure
+          set_fact:
+            facts_gathering:
+              ansible_facts: {}
+          debug:
+            msg: "Failed to gather facts on {{ inventory_hostname }}"
+    
+    - name: Platform-specific tests
+      include_tasks: ../tasks/connectivity_tests_{{ ansible_os_family | lower }}.yml
+      when: basic_connectivity is succeeded
+      vars:
+        platform_test_result: "{{ 'PASS' if platform_test_success | default(false) else 'FAIL' }}"
+      ignore_errors: yes
+    
+    - name: Test command execution
+      block:
+        - name: Execute test command (Linux)
+          command: "echo 'Command execution test successful'"
+          register: command_test
+          when: ansible_os_family in ["Debian", "RedHat"]
+        
+        - name: Execute test command (Windows)
+          win_shell: "Write-Output 'Command execution test successful'"
+          register: command_test
+          when: ansible_os_family == "Windows"
+        
+        - name: Display command test result
+          debug:
+            msg: "Command execution test: {{ 'PASS' if command_test.rc == 0 else 'FAIL' }}"
+      when: basic_connectivity is succeeded
+      rescue:
+        - name: Handle command execution failure
+          set_fact:
+            command_test:
+              rc: 1
+          debug:
+            msg: "Command execution test failed on {{ inventory_hostname }}"
+    
+    - name: Test file operations
+      block:
+        - name: Create test file (Linux)
+          copy:
+            content: "Test file from Ansible connectivity test"
+            dest: "/tmp/ansible_connectivity_test_{{ inventory_hostname }}"
+            mode: '0644'
+          register: file_test
+          when: ansible_os_family in ["Debian", "RedHat"]
+        
+        - name: Create test file (Windows)
+          win_copy:
+            content: "Test file from Ansible connectivity test"
+            dest: "C:\\temp\\ansible_connectivity_test_{{ inventory_hostname }}"
+          register: file_test
+          when: ansible_os_family == "Windows"
+        
+        - name: Verify test file content
+          block:
+            - name: Read test file (Linux)
+              command: "cat /tmp/ansible_connectivity_test_{{ inventory_hostname }}"
+              register: file_content
+              when: ansible_os_family in ["Debian", "RedHat"]
+            
+            - name: Read test file (Windows)
+              win_shell: "Get-Content 'C:\\temp\\ansible_connectivity_test_{{ inventory_hostname }}'"
+              register: file_content
+              when: ansible_os_family == "Windows"
+            
+            - name: Display file test result
+              debug:
+                msg: "File operations test: {{ 'PASS' if file_content.rc == 0 else 'FAIL' }}"
+          when: file_test is succeeded
+      when: basic_connectivity is succeeded
+      rescue:
+        - name: Handle file operations failure
+          set_fact:
+            file_content:
+              rc: 1
+          debug:
+            msg: "File operations test failed on {{ inventory_hostname }}"
+      always:
+        - name: Cleanup test files
+          block:
+            - name: Remove test file (Linux)
+              file:
+                path: "/tmp/ansible_connectivity_test_{{ inventory_hostname }}"
+                state: absent
+              when: ansible_os_family in ["Debian", "RedHat"]
+            
+            - name: Remove test file (Windows)
+              win_file:
+                path: "C:\\temp\\ansible_connectivity_test_{{ inventory_hostname }}"
+                state: absent
+              when: ansible_os_family == "Windows"
+          ignore_errors: yes
+    
+    - name: Test privilege escalation
+      block:
+        - name: Test sudo access (Linux)
+          command: "sudo -n true"
+          register: sudo_test
+          when: ansible_os_family in ["Debian", "RedHat"]
+        
+        - name: Test runas privilege (Windows)
+          win_shell: "whoami"
+          become: yes
+          become_method: runas
+          register: runas_test
+          when: ansible_os_family == "Windows"
+        
+        - name: Display privilege test result
+          debug:
+            msg: "Privilege escalation test: {{ 'PASS' if (sudo_test.rc == 0 if ansible_os_family in ['Debian', 'RedHat'] else runas_test.rc == 0) else 'FAIL' }}"
+      when: basic_connectivity is succeeded
+      rescue:
+        - name: Handle privilege escalation failure
+          set_fact:
+            sudo_test:
+              rc: 1
+            runas_test:
+              rc: 1
+          debug:
+            msg: "Privilege escalation test failed on {{ inventory_hostname }}"
+    
+    - name: Test network connectivity to services
+      block:
+        - name: Test connectivity to common ports
+          wait_for:
+            host: "{{ item.host }}"
+            port: "{{ item.port }}"
+            timeout: 10
+          loop:
+            - { host: "localhost", port: 22 }
+            - { host: "localhost", port: 80 }
+            - { host: "localhost", port: 443 }
+          register: port_tests
+          ignore_errors: yes
+        
+        - name: Display network connectivity results
+          debug:
+            msg: "Port {{ item.item.host }}:{{ item.item.port }} - {{ 'OPEN' if item.failed is defined and not item.failed else 'CLOSED' }}"
+          loop: "{{ port_tests.results }}"
+      when: basic_connectivity is succeeded
+      rescue:
+        - name: Handle network connectivity failure
+          debug:
+            msg: "Network connectivity test failed on {{ inventory_hostname }}"
+    
+    - name: Record connectivity results
+      set_fact:
+        connectivity_results:
+          host: "{{ inventory_hostname }}"
+          platform: "{{ ansible_os_family | default('Unknown') }}"
+          timestamp: "{{ validation_timestamp }}"
+          tests:
+            basic_ping: "{{ 'PASS' if basic_connectivity is succeeded else 'FAIL' }}"
+            facts_gathering: "{{ 'PASS' if facts_gathering.ansible_facts is defined and facts_gathering.ansible_facts | length > 0 else 'FAIL' }}"
+            platform_tests: "{{ platform_test_result | default('SKIP') }}"
+            command_execution: "{{ 'PASS' if command_test.rc == 0 else 'FAIL' }}"
+            file_operations: "{{ 'PASS' if file_content.rc == 0 else 'FAIL' }}"
+            privilege_escalation: "{{ 'PASS' if (sudo_test.rc == 0 if ansible_os_family in ['Debian', 'RedHat'] else runas_test.rc == 0) else 'FAIL' }}"
+          overall_status: "{{ 'PASS' if basic_connectivity is succeeded else 'FAIL' }}"
+          response_time: "{{ ansible_date_time.epoch | int - validation_timestamp | int }}"
+    
+    - name: Save connectivity results
+      copy:
+        content: "{{ connectivity_results | to_nice_json }}"
+        dest: "reports/connectivity_{{ inventory_hostname }}_{{ ansible_date_time.epoch }}.json"
+      delegate_to: localhost
+    
+    - name: Update connectivity dashboard
+      uri:
+        url: "http://monitoring-server/api/connectivity"
+        method: POST
+        body_format: json
+        body: "{{ connectivity_results }}"
+        validate_certs: no
+      delegate_to: localhost
+      ignore_errors: yes
+    
+    - name: Display final connectivity status
+      debug:
+        msg:
+          - "Connectivity validation completed for {{ inventory_hostname }}"
+          - "Overall Status: {{ connectivity_results.overall_status }}"
+          - "Response Time: {{ connectivity_results.response_time }} seconds"
+          - "Tests Passed: {{ connectivity_results.tests.values() | select('equalto', 'PASS') | list | length }}/{{ connectivity_results.tests.values() | length }}"
+
+- name: Connectivity Test Summary
+  hosts: localhost
+  gather_facts: no
+  vars:
+    reports_dir: "reports"
+  
+  tasks:
+    - name: Create reports directory
+      file:
+        path: "{{ reports_dir }}"
+        state: directory
+        mode: '0755'
+    
+    - name: Collect connectivity test reports
+      set_fact:
+        all_connectivity_reports: "{{ all_connectivity_reports | default([]) + [lookup('file', item) | from_json] }}"
+      loop: "{{ query('fileglob', reports_dir + '/connectivity_*.json') }}"
+      ignore_errors: yes
+    
+    - name: Generate connectivity summary
+      set_fact:
+        connectivity_summary:
+          timestamp: "{{ ansible_date_time.epoch }}"
+          total_hosts: "{{ groups['all'] | length }}"
+          tested_hosts: "{{ all_connectivity_reports | length }}"
+          successful_tests: "{{ all_connectivity_reports | selectattr('overall_status', 'equalto', 'PASS') | list | length }}"
+          failed_tests: "{{ all_connectivity_reports | selectattr('overall_status', 'equalto', 'FAIL') | list | length }}"
+          average_response_time: "{{ (all_connectivity_reports | map(attribute='response_time') | list | sum / all_connectivity_reports | length) | round(2) }}"
+          platform_breakdown:
+            windows: "{{ all_connectivity_reports | selectattr('platform', 'equalto', 'Windows') | list | length }}"
+            linux: "{{ all_connectivity_reports | selectattr('platform', 'equalto', 'Debian') | list | length + all_connectivity_reports | selectattr('platform', 'equalto', 'RedHat') | list | length }}"
+          test_success_rates: {}
+    
+    - name: Calculate test success rates
+      set_fact:
+        connectivity_summary: "{{ connectivity_summary | combine({'test_success_rates': connectivity_summary.test_success_rates | combine({item.key: ((all_connectivity_reports | map(attribute='tests') | map(item.value) | select('equalto', 'PASS') | list | length / all_connectivity_reports | length * 100) | round(1))})}) }}"
+      loop:
+        - { key: "basic_ping", value: "basic_ping" }
+        - { key: "facts_gathering", value: "facts_gathering" }
+        - { key: "command_execution", value: "command_execution" }
+        - { key: "file_operations", value: "file_operations" }
+        - { key: "privilege_escalation", value: "privilege_escalation" }
+      loop_control:
+        label: "{{ item.key }}"
+    
+    - name: Save connectivity summary
+      copy:
+        content: "{{ connectivity_summary | to_nice_json }}"
+        dest: "{{ reports_dir }}/connectivity_summary_{{ ansible_date_time.epoch }}.json"
+    
+    - name: Display connectivity summary
+      debug:
+        msg:
+          - "Connectivity validation phase completed"
+          - "Total hosts: {{ connectivity_summary.total_hosts }}"
+          - "Tested hosts: {{ connectivity_summary.tested_hosts }}"
+          - "Successful tests: {{ connectivity_summary.successful_tests }}"
+          - "Failed tests: {{ connectivity_summary.failed_tests }}"
+          - "Success rate: {{ (connectivity_summary.successful_tests | int / connectivity_summary.tested_hosts | int * 100) | round(1) }}%"
+          - "Average response time: {{ connectivity_summary.average_response_time }} seconds"
+          - "Platform breakdown:"
+          - "  Windows: {{ connectivity_summary.platform_breakdown.windows }}"
+          - "  Linux: {{ connectivity_summary.platform_breakdown.linux }}"
+          - "Test success rates:"
+          - "  Basic ping: {{ connectivity_summary.test_success_rates.basic_ping }}%"
+          - "  Facts gathering: {{ connectivity_summary.test_success_rates.facts_gathering }}%"
+          - "  Command execution: {{ connectivity_summary.test_success_rates.command_execution }}%"
+          - "  File operations: {{ connectivity_summary.test_success_rates.file_operations }}%"
+          - "  Privilege escalation: {{ connectivity_summary.test_success_rates.privilege_escalation }}%"
+    
+    - name: Validate connectivity test completion
+      assert:
+        that:
+          - connectivity_summary.successful_tests > 0
+        fail_msg: "No hosts passed connectivity tests"
+        success_msg: "Connectivity validation completed successfully"
+    
+    - name: Generate HTML connectivity report
+      template:
+        src: ../templates/connectivity_report.j2
+        dest: "{{ reports_dir }}/connectivity_report_{{ ansible_date_time.epoch }}.html"
+      vars:
+        reports: all_connectivity_reports
+        summary: connectivity_summary
